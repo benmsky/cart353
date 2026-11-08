@@ -1,49 +1,58 @@
-using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
-using UnityEngine.Rendering;
 
 namespace HollowGlow
 {
-    // Builds the cave in code, following the pitch:
-    // 1. random points for each chamber, joined into one smooth curve
+    // Builds the cave in code, one section at a time, following the pitch:
+    // 1. random points trace the floor of each section, joined into one smooth curve
     // 2. a tube wrapped around the curve, roughed up with noise into rock
-    // 3. the tube swells where chambers go, and pinches shut at both ends
+    // 3. the tube swells into the main cave, then narrows into a hall leading out of it
+    // 4. stepping into a hall builds the next chamber at its far end, with a new hall out of that
     // A new seed every play means a new layout. Press R in play mode to regenerate.
-    [RequireComponent(typeof(MeshFilter), typeof(MeshRenderer), typeof(MeshCollider))]
     public class CaveGenerator : MonoBehaviour
     {
         [Header("Layout")]
         [SerializeField] private bool _randomSeed = true;
         [SerializeField] private int _seed = 353;
-        [SerializeField, Range(2, 10)] private int _chamberCount = 5;
-        [SerializeField] private float _chamberSpacing = 20f;
-        [SerializeField, Range(0, 80)] private float _maxTurnAngle = 55f;
-        [SerializeField] private float _maxRise = 2f;
 
-        [Header("Shape")]
-        [SerializeField] private float _tunnelRadius = 2.4f;
-        [SerializeField] private float _chamberRadius = 6.5f;
-        [SerializeField, Range(0.05f, 0.5f)] private float _chamberLength = 0.22f;
-        [SerializeField, Range(0, 0.9f)] private float _floorLevel = 0.55f;
+        [Header("Main cave")]
+        [SerializeField] private float _mainLength = 36f;
+        [SerializeField] private Vector2 _mainSize = new Vector2(8f, 6f);
+        [SerializeField, Range(0, 80)] private float _mainTurn = 25f;
 
-        [Header("Rock noise")]
-        [SerializeField] private float _noiseScale = 0.35f;
-        [SerializeField, Range(0, 0.6f)] private float _wallRoughness = 0.3f;
-        [SerializeField, Range(0, 0.2f)] private float _floorRoughness = 0.04f;
+        [Header("Halls")]
+        [SerializeField] private float _hallLength = 26f;
+        [SerializeField] private Vector2 _hallSize = new Vector2(1.7f, 1.9f);
+        [SerializeField, Range(0, 80)] private float _hallTurn = 35f;
+        [SerializeField] private float _hallSlope = 1f;
+        // How close to a hall's entrance the player gets before the next chamber is built.
+        [SerializeField] private float _hallTriggerDistance = 4f;
 
-        [Header("Resolution")]
-        [SerializeField] private int _ringsPerSegment = 40;
-        [SerializeField] private int _vertsPerRing = 40;
+        [Header("Chambers")]
+        [SerializeField] private float _chamberLength = 30f;
+        [SerializeField] private Vector2 _chamberSize = new Vector2(7f, 6f);
+        [SerializeField, Range(0, 80)] private float _chamberTurn = 30f;
+
+        [Header("Rock")]
+        [SerializeField] private RockSettings _rock = new RockSettings();
+        [SerializeField] private Material _rockMaterial;
 
         [Header("Player")]
         [SerializeField] private PlayerController _player;
 
-        private readonly List<Vector3> _points = new List<Vector3>();
-        private Vector3 _noiseOffset;
+        // Where the next section starts, and which way it heads.
+        private System.Random _rng;
+        private Vector3 _cursor;
+        private Vector3 _direction;
+        private float _heading;
+        private float _turnSign;
+        private float _uvDistance;
 
-        // World positions of each chamber's centre, for placing cave templates later.
-        public IReadOnlyList<Vector3> ChamberCentres { get; private set; } = new List<Vector3>();
+        // The newest hall, whose far end is still open, and the spot inside it that builds what's next.
+        private Vector3 _hallTrigger;
+        private bool _waitingAtHall;
+        private int _hallCount;
+        private int _chamberCount;
 
         private void Start()
         {
@@ -53,170 +62,120 @@ namespace HollowGlow
         private void Update()
         {
             if (Keyboard.current != null && Keyboard.current.rKey.wasPressedThisFrame) Generate();
+
+            if (_waitingAtHall && _player != null
+                && Vector3.Distance(_player.transform.position, _hallTrigger) < _hallTriggerDistance)
+                AddChamber();
         }
 
         [ContextMenu("Generate")]
         public void Generate()
         {
             int seed = _randomSeed ? Random.Range(int.MinValue, int.MaxValue) : _seed;
-            var rng = new System.Random(seed);
-            _noiseOffset = new Vector3((float)rng.NextDouble(), (float)rng.NextDouble(), (float)rng.NextDouble()) * 1000f;
+            _rng = new System.Random(seed);
+            _rock.NoiseOffset = new Vector3((float)_rng.NextDouble(), (float)_rng.NextDouble(), (float)_rng.NextDouble()) * 1000f;
+            _cursor = transform.position;
+            _direction = Vector3.forward;
+            _heading = 0;
+            _turnSign = _rng.NextDouble() < 0.5 ? -1 : 1;
+            _uvDistance = 0;
+            _hallCount = 0;
+            _chamberCount = 0;
+            Clear();
 
-            BuildPath(rng);
-            Mesh mesh = BuildMesh();
-            var filter = GetComponent<MeshFilter>();
-            if (filter.sharedMesh != null)
-            {
-                if (Application.isPlaying) Destroy(filter.sharedMesh);
-                else DestroyImmediate(filter.sharedMesh);
-            }
-            filter.sharedMesh = mesh;
-            GetComponent<MeshCollider>().sharedMesh = mesh;
+            // The main cave pinches shut behind you for now; the valley opening comes later.
+            CaveSection main = AddSection(4, _mainLength, _mainTurn, 0);
+            main.StartSize = Vector2.one * 0.05f;
+            main.PeakSize = _mainSize;
+            main.EndSize = _hallSize;
+            Spawn("Main Cave", main);
 
-            if (_player != null && Application.isPlaying) SpawnPlayer();
+            AddHall();
+
+            if (_player != null && Application.isPlaying) SpawnPlayer(main);
             Debug.Log($"Hollow Glow cave generated with seed {seed}");
         }
 
-        // Control points: a dead end, the chambers, another dead end.
-        private void BuildPath(System.Random rng)
+        // A narrow hall, open at the far end. Walking into it builds the chamber that end leads to.
+        private void AddHall()
         {
-            _points.Clear();
-            var chambers = new List<Vector3>();
-            Vector3 position = transform.position;
-            float heading = 0;
-
-            _points.Add(position);
-            for (int i = 0; i <= _chamberCount; i++)
-            {
-                heading += Lerp(-_maxTurnAngle, _maxTurnAngle, rng.NextDouble());
-                Vector3 direction = Quaternion.Euler(0, heading, 0) * Vector3.forward;
-                float spacing = _chamberSpacing * Lerp(0.8f, 1.2f, rng.NextDouble());
-                position += direction * spacing + Vector3.up * Lerp(-_maxRise, _maxRise, rng.NextDouble());
-                _points.Add(position);
-                if (i < _chamberCount) chambers.Add(position);
-            }
-            ChamberCentres = chambers;
+            CaveSection hall = AddSection(4, _hallLength, _hallTurn, _hallSlope);
+            hall.StartSize = hall.PeakSize = hall.EndSize = _hallSize;
+            Spawn($"Hall {++_hallCount}", hall);
+            _hallTrigger = hall.FloorAt(0.25f);
+            _waitingAtHall = true;
         }
 
-        private Mesh BuildMesh()
+        private void AddChamber()
         {
-            int segments = _points.Count - 1;
-            int rings = segments * _ringsPerSegment + 1;
-            var vertices = new Vector3[rings * _vertsPerRing];
-            var uvs = new Vector2[vertices.Length];
-            var triangles = new int[(rings - 1) * _vertsPerRing * 6];
-
-            float distance = 0;
-            Vector3 previousCentre = SamplePath(0);
-            for (int r = 0; r < rings; r++)
-            {
-                float u = (float)r / _ringsPerSegment; // 0 .. segments, whole numbers land on control points
-                Vector3 centre = SamplePath(u);
-                distance += Vector3.Distance(previousCentre, centre);
-                previousCentre = centre;
-
-                Vector3 tangent = (SamplePath(Mathf.Min(u + 0.01f, segments)) - SamplePath(Mathf.Max(u - 0.01f, 0))).normalized;
-                Vector3 right = Vector3.Cross(Vector3.up, tangent).normalized;
-                Vector3 up = Vector3.Cross(tangent, right);
-                float radius = RadiusAt(u, segments);
-
-                for (int v = 0; v < _vertsPerRing; v++)
-                {
-                    float angle = (float)v / _vertsPerRing * Mathf.PI * 2f;
-                    Vector3 direction = right * Mathf.Cos(angle) + up * Mathf.Sin(angle);
-                    bool floor = Mathf.Sin(angle) < -_floorLevel;
-
-                    Vector3 rough = centre + direction * radius;
-                    float n = Noise(rough * _noiseScale) - 0.5f;
-                    rough = centre + direction * radius * (1f + n * 2f * (floor ? _floorRoughness : _wallRoughness));
-
-                    // Flatten everything below the floor line so the bottom is walkable.
-                    Vector3 local = rough - centre;
-                    float height = Vector3.Dot(local, up);
-                    float floorHeight = -_floorLevel * radius * (1f + n * 2f * _floorRoughness);
-                    if (height < floorHeight) rough += up * (floorHeight - height);
-
-                    int index = r * _vertsPerRing + v;
-                    vertices[index] = rough - transform.position;
-                    uvs[index] = new Vector2((float)v / _vertsPerRing * 6f, distance / 4f);
-                }
-            }
-
-            // Wound so the faces point inward, toward a player standing inside the tube.
-            int t = 0;
-            for (int r = 0; r < rings - 1; r++)
-            {
-                for (int v = 0; v < _vertsPerRing; v++)
-                {
-                    int a = r * _vertsPerRing + v;
-                    int b = r * _vertsPerRing + (v + 1) % _vertsPerRing;
-                    int c = a + _vertsPerRing;
-                    int d = b + _vertsPerRing;
-                    triangles[t++] = a; triangles[t++] = c; triangles[t++] = b;
-                    triangles[t++] = b; triangles[t++] = c; triangles[t++] = d;
-                }
-            }
-
-            var mesh = new Mesh { name = "Cave", indexFormat = IndexFormat.UInt32 };
-            mesh.vertices = vertices;
-            mesh.uv = uvs;
-            mesh.triangles = triangles;
-            mesh.RecalculateNormals();
-            mesh.RecalculateBounds();
-            return mesh;
+            _waitingAtHall = false;
+            CaveSection chamber = AddSection(4, _chamberLength, _chamberTurn, 0);
+            chamber.StartSize = chamber.EndSize = _hallSize;
+            chamber.PeakSize = _chamberSize;
+            Spawn($"Chamber {++_chamberCount}", chamber);
+            AddHall();
         }
 
-        // Tunnel radius, swelling near each chamber and pinching shut at both ends.
-        private float RadiusAt(float u, int segments)
+        // Lays down the floor points for a section, starting where the last one ended.
+        // Turns alternate left and right, so halls snake and you can't see far down them.
+        private CaveSection AddSection(int steps, float length, float maxTurn, float maxSlope)
         {
-            float swell = 0;
-            for (int i = 1; i < segments; i++)
+            var section = new CaveSection();
+            float step = length / steps;
+            section.Points.Add(_cursor);
+            _cursor += _direction * step;
+            section.Points.Add(_cursor);
+            for (int i = 1; i < steps; i++)
             {
-                float offset = u - i;
-                swell = Mathf.Max(swell, Mathf.Exp(-offset * offset / (2f * _chamberLength * _chamberLength)));
+                _turnSign = -_turnSign;
+                _heading += _turnSign * Lerp(0.4f, 1f, _rng.NextDouble()) * maxTurn;
+                Vector3 direction = Quaternion.Euler(0, _heading, 0) * Vector3.forward;
+                _cursor += direction * step + Vector3.up * Lerp(-maxSlope, maxSlope, _rng.NextDouble());
+                section.Points.Add(_cursor);
             }
-            float radius = Mathf.Lerp(_tunnelRadius, _chamberRadius, swell);
-            float ends = Mathf.SmoothStep(0, 1, Mathf.Clamp01(Mathf.Min(u, segments - u) / 0.5f));
-            return Mathf.Max(radius * ends, 0.05f);
+            _direction = section.EndDirection;
+            return section;
         }
 
-        // Catmull-Rom curve through the control points; u runs from 0 to segment count.
-        private Vector3 SamplePath(float u)
+        private GameObject Spawn(string name, CaveSection section)
         {
-            int last = _points.Count - 1;
-            int i = Mathf.Clamp(Mathf.FloorToInt(u), 0, last - 1);
-            float t = u - i;
-            Vector3 p0 = _points[Mathf.Max(i - 1, 0)];
-            Vector3 p1 = _points[i];
-            Vector3 p2 = _points[i + 1];
-            Vector3 p3 = _points[Mathf.Min(i + 2, last)];
-            return 0.5f * (2f * p1 + (p2 - p0) * t + (2f * p0 - 5f * p1 + 4f * p2 - p3) * t * t
-                + (3f * p1 - p0 - 3f * p2 + p3) * t * t * t);
+            // Section meshes are built in world space, so the object sits at the world origin.
+            var piece = new GameObject(name);
+            piece.transform.SetParent(transform, true);
+            Mesh mesh = section.BuildMesh(_rock, ref _uvDistance);
+            piece.AddComponent<MeshFilter>().sharedMesh = mesh;
+            piece.AddComponent<MeshRenderer>().sharedMaterial = _rockMaterial;
+            piece.AddComponent<MeshCollider>().sharedMesh = mesh;
+            return piece;
         }
 
-        // Unity only has 2D Perlin noise, so average it across the three planes for a 3D version.
-        private float Noise(Vector3 p)
+        private void Clear()
         {
-            p += _noiseOffset;
-            float value = 0, amplitude = 1, total = 0;
-            for (int octave = 0; octave < 3; octave++)
+            for (int i = transform.childCount - 1; i >= 0; i--)
             {
-                value += amplitude * (Mathf.PerlinNoise(p.x, p.y) + Mathf.PerlinNoise(p.y, p.z) + Mathf.PerlinNoise(p.z, p.x)) / 3f;
-                total += amplitude;
-                amplitude *= 0.5f;
-                p *= 2.1f;
+                GameObject child = transform.GetChild(i).gameObject;
+                // Switched off first so its collider is gone before the new cave is probed.
+                child.SetActive(false);
+                if (child.TryGetComponent(out MeshFilter filter)) DestroyNow(filter.sharedMesh);
+                DestroyNow(child);
             }
-            return value / total;
         }
 
-        // Stand the player on the floor of the first chamber, facing down the cave.
-        private void SpawnPlayer()
+        private static void DestroyNow(Object target)
         {
-            Vector3 centre = _points[1];
-            Vector3 ahead = SamplePath(1.1f) - centre;
+            if (Application.isPlaying) Destroy(target);
+            else DestroyImmediate(target);
+        }
+
+        // Stand the player on the floor in the middle of the main cave, facing toward the hall.
+        private void SpawnPlayer(CaveSection main)
+        {
+            Physics.SyncTransforms();
+            Vector3 centre = main.FloorAt(0.5f);
+            Vector3 ahead = main.FloorAt(0.7f) - centre;
             ahead.y = 0;
             Vector3 start = centre + Vector3.up * 2f;
-            if (Physics.Raycast(start, Vector3.down, out RaycastHit hit, _chamberRadius * 2f))
+            if (Physics.Raycast(start, Vector3.down, out RaycastHit hit, 5f))
                 start = hit.point + Vector3.up * 0.1f;
             _player.Teleport(start, Quaternion.LookRotation(ahead.normalized, Vector3.up));
         }

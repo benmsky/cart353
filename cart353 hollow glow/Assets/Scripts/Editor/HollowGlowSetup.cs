@@ -58,9 +58,9 @@ namespace HollowGlow.Editor
 
             var cave = new GameObject("Cave");
             var generator = cave.AddComponent<CaveGenerator>();
-            cave.GetComponent<MeshRenderer>().sharedMaterial = RockMaterial();
             var settings = new SerializedObject(generator);
             settings.FindProperty("_player").objectReferenceValue = player;
+            settings.FindProperty("_rockMaterial").objectReferenceValue = RockMaterial();
             settings.ApplyModifiedPropertiesWithoutUndo();
             generator.Generate();
 
