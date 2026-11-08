@@ -14,6 +14,7 @@ namespace HollowGlow.Editor
     {
         private const string ScenePath = "Assets/Scenes/Cave.unity";
         private const string RockPath = "Assets/Materials/Cave Rock.mat";
+        private const string SkyPath = "Assets/Materials/Sky.mat";
 
         static HollowGlowSetup()
         {
@@ -45,8 +46,9 @@ namespace HollowGlow.Editor
             if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
-            // No sky down here: near-black ambient and fog, with the player's lantern as the only light.
-            RenderSettings.skybox = null;
+            // Near-black ambient and fog, with the player's lantern as the only light. The sky is only
+            // seen through openings in the roof; flat ambient keeps it from brightening the rock.
+            RenderSettings.skybox = SkyMaterial();
             RenderSettings.ambientMode = AmbientMode.Flat;
             RenderSettings.ambientLight = new Color(0.05f, 0.07f, 0.07f);
             RenderSettings.fog = true;
@@ -98,8 +100,7 @@ namespace HollowGlow.Editor
             camera.nearClipPlane = 0.05f;
             camera.farClipPlane = 300;
             camera.fieldOfView = 70;
-            camera.clearFlags = CameraClearFlags.SolidColor;
-            camera.backgroundColor = RenderSettings.fogColor;
+            camera.clearFlags = CameraClearFlags.Skybox;
             cameraObject.AddComponent<AudioListener>();
 
             // Temporary warm lantern so the rock is readable until the glowing things arrive.
@@ -115,6 +116,20 @@ namespace HollowGlow.Editor
             settings.FindProperty("_cameraPivot").objectReferenceValue = pivot;
             settings.ApplyModifiedPropertiesWithoutUndo();
             return controller;
+        }
+
+        private static Material SkyMaterial()
+        {
+            var material = AssetDatabase.LoadAssetAtPath<Material>(SkyPath);
+            if (material != null) return material;
+            Directory.CreateDirectory(Path.GetDirectoryName(SkyPath));
+            material = new Material(Shader.Find("Skybox/Procedural"));
+            material.SetFloat("_SunSize", 0.05f);
+            material.SetFloat("_AtmosphereThickness", 1.1f);
+            material.SetColor("_SkyTint", new Color(0.5f, 0.6f, 0.7f));
+            material.SetFloat("_Exposure", 1.3f);
+            AssetDatabase.CreateAsset(material, SkyPath);
+            return material;
         }
 
         private static Material RockMaterial()

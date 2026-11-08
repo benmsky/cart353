@@ -12,6 +12,8 @@ namespace HollowGlow
         [Range(0, 0.6f)] public float WallRoughness = 0.3f;
         [Range(0, 0.2f)] public float FloorRoughness = 0.04f;
         [Range(0, 0.9f)] public float FloorLevel = 0.55f;
+        // Distance from the centre over which the fine bumps apply; beyond it the rock bulges broadly.
+        public float BumpReach = 2.5f;
         public float RingSpacing = 0.5f;
         public int VertsPerRing = 56;
         [System.NonSerialized] public Vector3 NoiseOffset;
@@ -50,11 +52,11 @@ namespace HollowGlow
         // Height of the rock above the floor at t, ignoring noise.
         public float CeilingAt(float t, float floorLevel) => SizeAt(t).y * (1 + floorLevel);
 
-        // How open the roof is at t: only through the middle, never near the joins.
+        // How open the roof is at t: wide open through the middle, closing before the joins.
         private float OpenAt(float t)
         {
             if (SkyOpening <= 0) return 0;
-            float edge = Blend + 0.1f;
+            float edge = Blend * 0.6f;
             return Mathf.SmoothStep(0, 1, Mathf.Clamp01((Mathf.Min(t, 1 - t) - edge) / 0.15f));
         }
 
@@ -67,8 +69,7 @@ namespace HollowGlow
 
             var vertices = new Vector3[rings * ringVerts];
             var uvs = new Vector2[vertices.Length];
-            var open = new bool[vertices.Length];
-            var triangles = new List<int>((rings - 1) * ringVerts * 6);
+            var cut = new float[vertices.Length]; // above 0 means the vertex is past the roof opening's edge
 
             Vector3 previousFloor = Sample(0);
             for (int r = 0; r < rings; r++)
@@ -94,8 +95,14 @@ namespace HollowGlow
                     Vector3 offset = right * Mathf.Cos(angle) * size.x + up * sin * size.y;
                     bool isFloor = sin < -rock.FloorLevel;
 
+                    // Fine bumps stay rock-sized however big the room, or big rooms turn into ridged ribs.
+                    // Past that size, the extra reach gets broad, slow bulges instead.
                     float n = Noise(centre + offset, rock) - 0.5f;
-                    Vector3 point = centre + offset * (1f + n * 2f * (isFloor ? rock.FloorRoughness : rock.WallRoughness));
+                    float broad = Noise((centre + offset) * 0.3f, rock) - 0.5f;
+                    float roughness = isFloor ? rock.FloorRoughness : rock.WallRoughness;
+                    float reach = offset.magnitude;
+                    float bump = 2f * roughness * (n * Mathf.Min(reach, rock.BumpReach) + broad * Mathf.Max(reach - rock.BumpReach, 0));
+                    Vector3 point = centre + offset + offset / reach * bump;
 
                     // Flatten everything below the floor line so the bottom is walkable.
                     float height = Vector3.Dot(point - centre, up);
@@ -105,12 +112,14 @@ namespace HollowGlow
                     int index = r * ringVerts + v;
                     vertices[index] = point;
                     uvs[index] = new Vector2((float)v / ringVerts * 6f, uvDistance / 4f);
-                    // Noise on the cut line gives the roof opening a ragged edge.
-                    open[index] = openness > 0 && sin + n * 0.5f > 1f - SkyOpening * openness;
+                    // Slow noise on the cut line gives the roof opening a ragged edge.
+                    cut[index] = openness > 0 ? sin + broad * 0.8f - (1f - SkyOpening * openness) : -1f;
                 }
             }
 
             // Wound so the faces point inward, toward a player standing inside the tube.
+            // Each triangle is trimmed along the roof opening's edge, so the rim follows a smooth line.
+            var clipper = new RoofClipper(vertices, uvs, cut);
             for (int r = 0; r < rings - 1; r++)
             {
                 for (int v = 0; v < ringVerts; v++)
@@ -119,16 +128,15 @@ namespace HollowGlow
                     int b = r * ringVerts + (v + 1) % ringVerts;
                     int c = a + ringVerts;
                     int d = b + ringVerts;
-                    if (open[a] || open[b] || open[c] || open[d]) continue;
-                    triangles.Add(a); triangles.Add(c); triangles.Add(b);
-                    triangles.Add(b); triangles.Add(c); triangles.Add(d);
+                    clipper.Add(a, c, b);
+                    clipper.Add(b, c, d);
                 }
             }
 
             var mesh = new Mesh { name = "Cave Section", indexFormat = IndexFormat.UInt32 };
-            mesh.vertices = vertices;
-            mesh.uv = uvs;
-            mesh.SetTriangles(triangles, 0);
+            mesh.SetVertices(clipper.Vertices);
+            mesh.SetUVs(0, clipper.Uvs);
+            mesh.SetTriangles(clipper.Triangles, 0);
             mesh.RecalculateNormals();
             mesh.RecalculateBounds();
             return mesh;
@@ -177,6 +185,64 @@ namespace HollowGlow
                 p *= 2.1f;
             }
             return value / total;
+        }
+    }
+
+    // Keeps the part of each triangle on the rock side of the roof opening's edge. Where the edge
+    // crosses a triangle, a new vertex goes exactly on the crossing, shared by both triangles beside it.
+    public class RoofClipper
+    {
+        public readonly List<Vector3> Vertices;
+        public readonly List<Vector2> Uvs;
+        public readonly List<int> Triangles = new List<int>();
+        private readonly float[] _cut;
+        private readonly Dictionary<long, int> _crossings = new Dictionary<long, int>();
+
+        public RoofClipper(Vector3[] vertices, Vector2[] uvs, float[] cut)
+        {
+            Vertices = new List<Vector3>(vertices);
+            Uvs = new List<Vector2>(uvs);
+            _cut = cut;
+        }
+
+        public void Add(int a, int b, int c)
+        {
+            bool keepA = _cut[a] <= 0, keepB = _cut[b] <= 0, keepC = _cut[c] <= 0;
+            int kept = (keepA ? 1 : 0) + (keepB ? 1 : 0) + (keepC ? 1 : 0);
+            if (kept == 3) Emit(a, b, c);
+            else if (kept == 1)
+            {
+                // Rotate so the kept corner comes first; rotating keeps the winding.
+                if (keepB) (a, b, c) = (b, c, a);
+                else if (keepC) (a, b, c) = (c, a, b);
+                Emit(a, Crossing(a, b), Crossing(a, c));
+            }
+            else if (kept == 2)
+            {
+                // Rotate so the cut corner comes last.
+                if (!keepA) (a, b, c) = (b, c, a);
+                else if (!keepB) (a, b, c) = (c, a, b);
+                int bc = Crossing(b, c), ca = Crossing(c, a);
+                Emit(a, b, bc);
+                Emit(a, bc, ca);
+            }
+        }
+
+        private void Emit(int a, int b, int c)
+        {
+            Triangles.Add(a); Triangles.Add(b); Triangles.Add(c);
+        }
+
+        private int Crossing(int i, int j)
+        {
+            long key = i < j ? (long)i << 32 | (uint)j : (long)j << 32 | (uint)i;
+            if (_crossings.TryGetValue(key, out int index)) return index;
+            float f = _cut[i] / (_cut[i] - _cut[j]);
+            index = Vertices.Count;
+            Vertices.Add(Vector3.Lerp(Vertices[i], Vertices[j], f));
+            Uvs.Add(Vector2.Lerp(Uvs[i], Uvs[j], f));
+            _crossings.Add(key, index);
+            return index;
         }
     }
 }

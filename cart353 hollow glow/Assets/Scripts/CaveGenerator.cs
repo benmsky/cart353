@@ -1,8 +1,22 @@
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.Rendering;
 
 namespace HollowGlow
 {
+    // One kind of chamber the cave can pick when it grows.
+    [System.Serializable]
+    public class ChamberTemplate
+    {
+        public string Name = "Chamber";
+        public float Length = 30f;
+        // Half-width and half-height of the rock at its widest.
+        public Vector2 Size = new Vector2(7f, 6f);
+        [Range(0, 80)] public float Turn = 30f;
+        // 0 keeps the roof closed; higher opens it further down the walls to the sky.
+        [Range(0, 1)] public float SkyOpening;
+    }
+
     // Builds the cave in code, one section at a time, following the pitch:
     // 1. random points trace the floor of each section, joined into one smooth curve
     // 2. a tube wrapped around the curve, roughed up with noise into rock
@@ -17,8 +31,10 @@ namespace HollowGlow
 
         [Header("Main cave")]
         [SerializeField] private float _mainLength = 36f;
-        [SerializeField] private Vector2 _mainSize = new Vector2(8f, 6f);
+        [SerializeField] private Vector2 _mainSize = new Vector2(8f, 9f);
         [SerializeField, Range(0, 80)] private float _mainTurn = 25f;
+        // The main cave opens to the sky, so the player starts out knowing they're just below the surface.
+        [SerializeField, Range(0, 1)] private float _mainSkyOpening = 0.7f;
 
         [Header("Halls")]
         [SerializeField] private float _hallLength = 26f;
@@ -29,9 +45,15 @@ namespace HollowGlow
         [SerializeField] private float _hallTriggerDistance = 4f;
 
         [Header("Chambers")]
-        [SerializeField] private float _chamberLength = 30f;
-        [SerializeField] private Vector2 _chamberSize = new Vector2(7f, 6f);
-        [SerializeField, Range(0, 80)] private float _chamberTurn = 30f;
+        [SerializeField] private ChamberTemplate[] _chambers =
+        {
+            new ChamberTemplate(),
+        };
+
+        [Header("Sunlight")]
+        [SerializeField] private Color _sunColor = new Color(1f, 0.92f, 0.78f);
+        [SerializeField] private float _sunIntensity = 800f;
+        [SerializeField] private float _sunHeight = 15f;
 
         [Header("Rock")]
         [SerializeField] private RockSettings _rock = new RockSettings();
@@ -53,6 +75,7 @@ namespace HollowGlow
         private bool _waitingAtHall;
         private int _hallCount;
         private int _chamberCount;
+        private int _lastTemplate = -1;
 
         private void Start()
         {
@@ -81,6 +104,7 @@ namespace HollowGlow
             _uvDistance = 0;
             _hallCount = 0;
             _chamberCount = 0;
+            _lastTemplate = -1;
             Clear();
 
             // The main cave pinches shut behind you for now; the valley opening comes later.
@@ -88,7 +112,9 @@ namespace HollowGlow
             main.StartSize = Vector2.one * 0.05f;
             main.PeakSize = _mainSize;
             main.EndSize = _hallSize;
-            Spawn("Main Cave", main);
+            main.SkyOpening = _mainSkyOpening;
+            GameObject mainPiece = Spawn("Main Cave", main);
+            if (_mainSkyOpening > 0) AddSunlight(mainPiece.transform, main);
 
             AddHall();
 
@@ -106,14 +132,40 @@ namespace HollowGlow
             _waitingAtHall = true;
         }
 
+        // A random chamber type, never the same one twice in a row.
         private void AddChamber()
         {
             _waitingAtHall = false;
-            CaveSection chamber = AddSection(4, _chamberLength, _chamberTurn, 0);
+            int pick = _rng.Next(_chambers.Length);
+            if (pick == _lastTemplate && _chambers.Length > 1) pick = (pick + 1 + _rng.Next(_chambers.Length - 1)) % _chambers.Length;
+            _lastTemplate = pick;
+            ChamberTemplate template = _chambers[pick];
+
+            CaveSection chamber = AddSection(4, template.Length, template.Turn, 0);
             chamber.StartSize = chamber.EndSize = _hallSize;
-            chamber.PeakSize = _chamberSize;
-            Spawn($"Chamber {++_chamberCount}", chamber);
+            chamber.PeakSize = template.Size;
+            chamber.SkyOpening = template.SkyOpening;
+            GameObject piece = Spawn($"Chamber {++_chamberCount} - {template.Name}", chamber);
+            if (template.SkyOpening > 0) AddSunlight(piece.transform, chamber);
             AddHall();
+        }
+
+        // A spotlight high above the roof opening, slightly tilted, so sun pours down through the hole.
+        // It casts shadows, so the rock around the opening keeps the light out of everything else.
+        private void AddSunlight(Transform parent, CaveSection chamber)
+        {
+            Vector3 floor = chamber.FloorAt(0.5f);
+            float ceiling = chamber.CeilingAt(0.5f, _rock.FloorLevel);
+            var sun = new GameObject("Sunlight").AddComponent<Light>();
+            sun.transform.SetParent(parent, false);
+            sun.transform.position = floor + Vector3.up * (ceiling + _sunHeight);
+            sun.transform.rotation = Quaternion.Euler(80f, Lerp(0, 360, _rng.NextDouble()), 0);
+            sun.type = LightType.Spot;
+            sun.color = _sunColor;
+            sun.intensity = _sunIntensity;
+            sun.range = (ceiling + _sunHeight) * 1.6f;
+            sun.spotAngle = 80f;
+            sun.shadows = LightShadows.Soft;
         }
 
         // Lays down the floor points for a section, starting where the last one ended.
@@ -144,7 +196,10 @@ namespace HollowGlow
             piece.transform.SetParent(transform, true);
             Mesh mesh = section.BuildMesh(_rock, ref _uvDistance);
             piece.AddComponent<MeshFilter>().sharedMesh = mesh;
-            piece.AddComponent<MeshRenderer>().sharedMaterial = _rockMaterial;
+            var meshRenderer = piece.AddComponent<MeshRenderer>();
+            meshRenderer.sharedMaterial = _rockMaterial;
+            // The faces point inward, so both sides must block light for the rock to stop the sun.
+            meshRenderer.shadowCastingMode = ShadowCastingMode.TwoSided;
             piece.AddComponent<MeshCollider>().sharedMesh = mesh;
             return piece;
         }
