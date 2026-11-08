@@ -70,7 +70,10 @@ namespace HollowGlow
         private float _turnSign;
         private float _uvDistance;
 
-        // The newest hall, whose far end is still open, and the spot inside it that builds what's next.
+        // The newest hall, still pinched shut at its far end, and the spot inside it that opens it up.
+        private CaveSection _hall;
+        private GameObject _hallPiece;
+        private float _hallUvStart;
         private Vector3 _hallTrigger;
         private bool _waitingAtHall;
         private int _hallCount;
@@ -122,13 +125,17 @@ namespace HollowGlow
             Debug.Log($"Hollow Glow cave generated with seed {seed}");
         }
 
-        // A narrow hall, open at the far end. Walking into it builds the chamber that end leads to.
+        // A narrow hall that narrows to a dead end, so there's never an open end to see out of.
+        // Walking into it opens the end and builds the chamber it leads to.
         private void AddHall()
         {
-            CaveSection hall = AddSection(4, _hallLength, _hallTurn, _hallSlope);
-            hall.StartSize = hall.PeakSize = hall.EndSize = _hallSize;
-            Spawn($"Hall {++_hallCount}", hall);
-            _hallTrigger = hall.FloorAt(0.25f);
+            _hall = AddSection(4, _hallLength, _hallTurn, _hallSlope);
+            _hall.StartSize = _hall.PeakSize = _hallSize;
+            _hall.EndSize = Vector2.one * 0.05f;
+            _hall.Blend = 0.2f;
+            _hallUvStart = _uvDistance;
+            _hallPiece = Spawn($"Hall {++_hallCount}", _hall);
+            _hallTrigger = _hall.FloorAt(0.25f);
             _waitingAtHall = true;
         }
 
@@ -136,6 +143,10 @@ namespace HollowGlow
         private void AddChamber()
         {
             _waitingAtHall = false;
+            _hall.EndSize = _hallSize;
+            _uvDistance = _hallUvStart;
+            SetMesh(_hallPiece, _hall.BuildMesh(_rock, ref _uvDistance));
+
             int pick = _rng.Next(_chambers.Length);
             if (pick == _lastTemplate && _chambers.Length > 1) pick = (pick + 1 + _rng.Next(_chambers.Length - 1)) % _chambers.Length;
             _lastTemplate = pick;
@@ -194,14 +205,22 @@ namespace HollowGlow
             // Section meshes are built in world space, so the object sits at the world origin.
             var piece = new GameObject(name);
             piece.transform.SetParent(transform, true);
-            Mesh mesh = section.BuildMesh(_rock, ref _uvDistance);
-            piece.AddComponent<MeshFilter>().sharedMesh = mesh;
+            piece.AddComponent<MeshFilter>();
             var meshRenderer = piece.AddComponent<MeshRenderer>();
             meshRenderer.sharedMaterial = _rockMaterial;
             // The faces point inward, so both sides must block light for the rock to stop the sun.
             meshRenderer.shadowCastingMode = ShadowCastingMode.TwoSided;
-            piece.AddComponent<MeshCollider>().sharedMesh = mesh;
+            piece.AddComponent<MeshCollider>();
+            SetMesh(piece, section.BuildMesh(_rock, ref _uvDistance));
             return piece;
+        }
+
+        private static void SetMesh(GameObject piece, Mesh mesh)
+        {
+            var filter = piece.GetComponent<MeshFilter>();
+            if (filter.sharedMesh != null) DestroyNow(filter.sharedMesh);
+            filter.sharedMesh = mesh;
+            piece.GetComponent<MeshCollider>().sharedMesh = mesh;
         }
 
         private void Clear()
