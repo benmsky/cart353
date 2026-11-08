@@ -1,0 +1,132 @@
+using System.IO;
+using System.Linq;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace HollowGlow.Editor
+{
+    // Builds the cave scene from scratch. Runs once on its own the first time the project
+    // compiles, and again any time from the menu: Hollow Glow > Rebuild Cave Scene.
+    [InitializeOnLoad]
+    public static class HollowGlowSetup
+    {
+        private const string ScenePath = "Assets/Scenes/Cave.unity";
+        private const string RockPath = "Assets/Materials/Cave Rock.mat";
+
+        static HollowGlowSetup()
+        {
+            EditorApplication.delayCall += () =>
+            {
+                if (!File.Exists(ScenePath)) BuildScene();
+            };
+        }
+
+        [MenuItem("Hollow Glow/Rebuild Cave Scene")]
+        public static void Rebuild()
+        {
+            if (File.Exists(ScenePath) && !EditorUtility.DisplayDialog("Rebuild Cave Scene",
+                "This replaces Assets/Scenes/Cave.unity with a fresh copy. Anything added to that scene by hand is lost.",
+                "Rebuild", "Cancel"))
+                return;
+            BuildScene();
+        }
+
+        [MenuItem("Hollow Glow/Open Cave Scene")]
+        public static void Open()
+        {
+            if (EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())
+                EditorSceneManager.OpenScene(ScenePath);
+        }
+
+        private static void BuildScene()
+        {
+            if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+
+            // No sky down here: near-black ambient and fog, with the player's lantern as the only light.
+            RenderSettings.skybox = null;
+            RenderSettings.ambientMode = AmbientMode.Flat;
+            RenderSettings.ambientLight = new Color(0.05f, 0.07f, 0.07f);
+            RenderSettings.fog = true;
+            RenderSettings.fogMode = FogMode.ExponentialSquared;
+            RenderSettings.fogDensity = 0.035f;
+            RenderSettings.fogColor = new Color(0.02f, 0.035f, 0.035f);
+
+            var player = CreatePlayer();
+
+            var cave = new GameObject("Cave");
+            var generator = cave.AddComponent<CaveGenerator>();
+            cave.GetComponent<MeshRenderer>().sharedMaterial = RockMaterial();
+            var settings = new SerializedObject(generator);
+            settings.FindProperty("_player").objectReferenceValue = player;
+            settings.ApplyModifiedPropertiesWithoutUndo();
+            generator.Generate();
+
+            Directory.CreateDirectory(Path.GetDirectoryName(ScenePath));
+            EditorSceneManager.SaveScene(scene, ScenePath);
+
+            // Make the cave the scene that plays first in a build.
+            var scenes = EditorBuildSettings.scenes.Where(s => s.path != ScenePath).ToList();
+            scenes.Insert(0, new EditorBuildSettingsScene(ScenePath, true));
+            EditorBuildSettings.scenes = scenes.ToArray();
+
+            Debug.Log("Hollow Glow: cave scene built at " + ScenePath + ". Press Play to walk it.");
+        }
+
+        private static PlayerController CreatePlayer()
+        {
+            var player = new GameObject("Player");
+            player.layer = 2; // Ignore Raycast, so the floor probes never hit the player.
+            var capsule = player.AddComponent<CharacterController>();
+            capsule.height = 1.8f;
+            capsule.radius = 0.3f;
+            capsule.center = new Vector3(0, 0.9f, 0);
+            capsule.slopeLimit = 50;
+            capsule.stepOffset = 0.4f;
+            var controller = player.AddComponent<PlayerController>();
+
+            var pivot = new GameObject("Camera Pivot").transform;
+            pivot.SetParent(player.transform, false);
+            pivot.localPosition = new Vector3(0, 1.6f, 0);
+
+            var cameraObject = new GameObject("Player Camera");
+            cameraObject.transform.SetParent(pivot, false);
+            cameraObject.tag = "MainCamera";
+            var camera = cameraObject.AddComponent<Camera>();
+            camera.nearClipPlane = 0.05f;
+            camera.farClipPlane = 300;
+            camera.fieldOfView = 70;
+            camera.clearFlags = CameraClearFlags.SolidColor;
+            camera.backgroundColor = RenderSettings.fogColor;
+            cameraObject.AddComponent<AudioListener>();
+
+            // Temporary warm lantern so the rock is readable until the glowing things arrive.
+            var lantern = new GameObject("Lantern").AddComponent<Light>();
+            lantern.transform.SetParent(cameraObject.transform, false);
+            lantern.transform.localPosition = new Vector3(0.25f, -0.2f, 0.2f);
+            lantern.type = LightType.Point;
+            lantern.color = new Color(1f, 0.82f, 0.6f);
+            lantern.intensity = 2.5f;
+            lantern.range = 14f;
+
+            var settings = new SerializedObject(controller);
+            settings.FindProperty("_cameraPivot").objectReferenceValue = pivot;
+            settings.ApplyModifiedPropertiesWithoutUndo();
+            return controller;
+        }
+
+        private static Material RockMaterial()
+        {
+            var material = AssetDatabase.LoadAssetAtPath<Material>(RockPath);
+            if (material != null) return material;
+            Directory.CreateDirectory(Path.GetDirectoryName(RockPath));
+            material = new Material(Shader.Find("Universal Render Pipeline/Lit"));
+            material.SetColor("_BaseColor", new Color(0.32f, 0.3f, 0.28f));
+            material.SetFloat("_Smoothness", 0.15f);
+            AssetDatabase.CreateAsset(material, RockPath);
+            return material;
+        }
+    }
+}
