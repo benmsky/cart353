@@ -14,8 +14,8 @@ namespace HollowGlow
         [Range(0, 0.9f)] public float FloorLevel = 0.55f;
         // Distance from the centre over which the fine bumps apply; beyond it the rock bulges broadly.
         public float BumpReach = 2.5f;
-        public float RingSpacing = 0.5f;
-        public int VertsPerRing = 56;
+        public float RingSpacing = 0.35f;
+        public int VertsPerRing = 96;
         [System.NonSerialized] public Vector3 NoiseOffset;
     }
 

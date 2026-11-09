@@ -17,6 +17,9 @@ namespace HollowGlow.Editor
         private const string RockPath = "Assets/Materials/Cave Rock.mat";
         private const string SkyPath = "Assets/Materials/Sky.mat";
         private const string GlowWormPath = "Assets/Materials/Glow Worm.mat";
+        private const string WaterPath = "Assets/Materials/Water.mat";
+        private const string RipplePath = "Assets/Materials/Water Ripples.png";
+        private const string DripRingPath = "Assets/Materials/Drip Ring.mat";
         private const string PostPath = "Assets/Settings/Cave Glow.asset";
 
         static HollowGlowSetup()
@@ -72,6 +75,8 @@ namespace HollowGlow.Editor
             settings.FindProperty("_player").objectReferenceValue = player;
             settings.FindProperty("_rockMaterial").objectReferenceValue = RockMaterial();
             settings.FindProperty("_glowWormMaterial").objectReferenceValue = GlowWormMaterial();
+            settings.FindProperty("_waterMaterial").objectReferenceValue = WaterMaterial();
+            settings.FindProperty("_dripRingMaterial").objectReferenceValue = DripRingMaterial();
             settings.ApplyModifiedPropertiesWithoutUndo();
             generator.Generate();
 
@@ -170,6 +175,111 @@ namespace HollowGlow.Editor
             material.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeEmissive;
             AssetDatabase.CreateAsset(material, GlowWormPath);
             return material;
+        }
+
+        // Dark, see-through water. It doesn't mirror the sky (that turned every pool blue); it reads by
+        // the glints its ripples catch from nearby lights, and by the rock showing through at the edges.
+        // Set up again on every rebuild, so changes here reach the existing material.
+        private static Material WaterMaterial()
+        {
+            var material = AssetDatabase.LoadAssetAtPath<Material>(WaterPath);
+            if (material == null)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(WaterPath));
+                material = new Material(Shader.Find("Universal Render Pipeline/Lit"));
+                AssetDatabase.CreateAsset(material, WaterPath);
+            }
+            material.SetColor("_BaseColor", new Color(0.03f, 0.065f, 0.075f, 0.72f));
+            material.SetFloat("_Smoothness", 0.97f);
+            material.SetFloat("_Metallic", 0f);
+            MakeTransparent(material);
+
+            material.SetFloat("_EnvironmentReflections", 0f);
+            material.EnableKeyword("_ENVIRONMENTREFLECTIONS_OFF");
+
+            // Two ripple layers: the main normal map and the detail normal map, which PoolLife slides
+            // past each other at runtime.
+            Texture2D ripples = RippleTexture();
+            material.SetTexture("_BumpMap", ripples);
+            material.SetFloat("_BumpScale", 0.55f);
+            material.EnableKeyword("_NORMALMAP");
+            material.SetTexture("_DetailNormalMap", ripples);
+            material.SetFloat("_DetailNormalMapScale", 0.45f);
+            material.EnableKeyword("_DETAIL_MULX2");
+            EditorUtility.SetDirty(material);
+            return material;
+        }
+
+        // A faint pale ring for drips to spread across the water.
+        private static Material DripRingMaterial()
+        {
+            var material = AssetDatabase.LoadAssetAtPath<Material>(DripRingPath);
+            if (material == null)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(DripRingPath));
+                material = new Material(Shader.Find("Universal Render Pipeline/Unlit"));
+                AssetDatabase.CreateAsset(material, DripRingPath);
+            }
+            material.SetColor("_BaseColor", new Color(0.75f, 0.9f, 0.95f, 0.45f));
+            MakeTransparent(material);
+            EditorUtility.SetDirty(material);
+            return material;
+        }
+
+        // URP's own material editor normally does this when Surface Type is switched to Transparent.
+        private static void MakeTransparent(Material material)
+        {
+            material.SetFloat("_Surface", 1f);
+            material.SetFloat("_Blend", 0f);
+            material.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
+            material.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
+            material.SetFloat("_SrcBlendAlpha", (float)BlendMode.One);
+            material.SetFloat("_DstBlendAlpha", (float)BlendMode.OneMinusSrcAlpha);
+            material.SetFloat("_ZWrite", 0f);
+            material.SetOverrideTag("RenderType", "Transparent");
+            material.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            material.renderQueue = (int)RenderQueue.Transparent;
+        }
+
+        // A tiling normal map of soft, overlapping ripples, drawn from a handful of sine waves whose
+        // directions all repeat across the square, so the edges match up.
+        private static Texture2D RippleTexture()
+        {
+            var texture = AssetDatabase.LoadAssetAtPath<Texture2D>(RipplePath);
+            if (texture != null) return texture;
+
+            const int size = 256;
+            var waves = new[] { (3, 1, 0.0f), (-2, 4, 1.3f), (5, -3, 2.1f), (1, -6, 0.7f), (7, 5, 4.0f), (-6, 2, 2.9f) };
+            var heights = new float[size, size];
+            for (int y = 0; y < size; y++)
+            for (int x = 0; x < size; x++)
+            {
+                float h = 0;
+                foreach (var (kx, ky, phase) in waves)
+                    h += Mathf.Sin(2f * Mathf.PI * (kx * x + ky * y) / size + phase) / Mathf.Sqrt(kx * kx + ky * ky);
+                heights[x, y] = h;
+            }
+
+            var pixels = new Color[size * size];
+            for (int y = 0; y < size; y++)
+            for (int x = 0; x < size; x++)
+            {
+                float dx = heights[(x + 1) % size, y] - heights[(x + size - 1) % size, y];
+                float dy = heights[x, (y + 1) % size] - heights[x, (y + size - 1) % size];
+                Vector3 normal = new Vector3(-dx * 8f, -dy * 8f, 1f).normalized;
+                pixels[y * size + x] = new Color(normal.x * 0.5f + 0.5f, normal.y * 0.5f + 0.5f, normal.z * 0.5f + 0.5f, 1f);
+            }
+
+            var image = new Texture2D(size, size, TextureFormat.RGBA32, false);
+            image.SetPixels(pixels);
+            File.WriteAllBytes(RipplePath, image.EncodeToPNG());
+            Object.DestroyImmediate(image);
+            AssetDatabase.ImportAsset(RipplePath);
+            var importer = (TextureImporter)AssetImporter.GetAtPath(RipplePath);
+            importer.textureType = TextureImporterType.NormalMap;
+            importer.wrapMode = TextureWrapMode.Repeat;
+            importer.SaveAndReimport();
+            return AssetDatabase.LoadAssetAtPath<Texture2D>(RipplePath);
         }
 
         private static Material RockMaterial()

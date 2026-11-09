@@ -53,6 +53,11 @@ namespace HollowGlow
             new ChamberTemplate { Name = "Glow-worm Hall", Length = 34f, Size = new Vector2(6f, 9f), GlowWorms = 150 },
         };
 
+        [Header("Rock formations")]
+        [SerializeField] private FormationSettings _formations = new FormationSettings();
+        [SerializeField] private Material _waterMaterial;
+        [SerializeField] private Material _dripRingMaterial;
+
         [Header("Glow-worms")]
         [SerializeField] private Material _glowWormMaterial;
         [SerializeField] private Color _glowWormLight = new Color(0.3f, 1f, 0.85f);
@@ -125,6 +130,8 @@ namespace HollowGlow
             main.SkyOpening = _mainSkyOpening;
             GameObject mainPiece = Spawn("Main Cave", main);
             if (_mainSkyOpening > 0) AddSunlight(mainPiece.transform, main);
+            // Nothing grows where the player appears.
+            DressRoom(mainPiece.transform, main, main.FloorAt(0.5f));
 
             AddHall();
 
@@ -165,9 +172,19 @@ namespace HollowGlow
             chamber.SkyOpening = template.SkyOpening;
             GameObject piece = Spawn($"Chamber {++_chamberCount} - {template.Name}", chamber);
             if (template.SkyOpening > 0) AddSunlight(piece.transform, chamber);
+            // Formations first, so glow-worms can hang from the tips of stalactites too.
+            DressRoom(piece.transform, chamber);
             if (template.GlowWorms > 0)
                 GlowWorms.Build(piece.transform, chamber, template.GlowWorms, _rock.FloorLevel, _glowWormMaterial, _glowWormLight, _rng);
             AddHall();
+        }
+
+        // Rock formations, then pools of water in whatever floor is left.
+        private void DressRoom(Transform parent, CaveSection room, Vector3? keepClear = null)
+        {
+            RockFormations.Build(parent, room, _formations, _rock.FloorLevel, _rockMaterial, _rng, keepClear);
+            int pools = RockFormations.Roll(_formations.Pools, _rng);
+            Pools.Build(parent, room, pools, _rock.FloorLevel, _waterMaterial, _dripRingMaterial, _rng, keepClear);
         }
 
         // A spotlight high above the roof opening, slightly tilted, so sun pours down through the hole.
