@@ -15,6 +15,8 @@ namespace HollowGlow
         [Range(0, 80)] public float Turn = 30f;
         // 0 keeps the roof closed; higher opens it further down the walls to the sky.
         [Range(0, 1)] public float SkyOpening;
+        // How many glow-worms hang from the ceiling.
+        public int GlowWorms;
     }
 
     // Builds the cave in code, one section at a time, following the pitch:
@@ -48,7 +50,12 @@ namespace HollowGlow
         [SerializeField] private ChamberTemplate[] _chambers =
         {
             new ChamberTemplate(),
+            new ChamberTemplate { Name = "Glow-worm Hall", Length = 34f, Size = new Vector2(6f, 9f), GlowWorms = 150 },
         };
+
+        [Header("Glow-worms")]
+        [SerializeField] private Material _glowWormMaterial;
+        [SerializeField] private Color _glowWormLight = new Color(0.3f, 1f, 0.85f);
 
         [Header("Sunlight")]
         [SerializeField] private Color _sunColor = new Color(1f, 0.92f, 0.78f);
@@ -158,6 +165,8 @@ namespace HollowGlow
             chamber.SkyOpening = template.SkyOpening;
             GameObject piece = Spawn($"Chamber {++_chamberCount} - {template.Name}", chamber);
             if (template.SkyOpening > 0) AddSunlight(piece.transform, chamber);
+            if (template.GlowWorms > 0)
+                GlowWorms.Build(piece.transform, chamber, template.GlowWorms, _rock.FloorLevel, _glowWormMaterial, _glowWormLight, _rng);
             AddHall();
         }
 

@@ -4,6 +4,7 @@ using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 
 namespace HollowGlow.Editor
 {
@@ -15,6 +16,8 @@ namespace HollowGlow.Editor
         private const string ScenePath = "Assets/Scenes/Cave.unity";
         private const string RockPath = "Assets/Materials/Cave Rock.mat";
         private const string SkyPath = "Assets/Materials/Sky.mat";
+        private const string GlowWormPath = "Assets/Materials/Glow Worm.mat";
+        private const string PostPath = "Assets/Settings/Cave Glow.asset";
 
         static HollowGlowSetup()
         {
@@ -58,11 +61,17 @@ namespace HollowGlow.Editor
 
             var player = CreatePlayer();
 
+            // Bloom spreads light off anything brighter than white, so glowing materials actually glow.
+            var volume = new GameObject("Glow").AddComponent<Volume>();
+            volume.isGlobal = true;
+            volume.sharedProfile = GlowProfile();
+
             var cave = new GameObject("Cave");
             var generator = cave.AddComponent<CaveGenerator>();
             var settings = new SerializedObject(generator);
             settings.FindProperty("_player").objectReferenceValue = player;
             settings.FindProperty("_rockMaterial").objectReferenceValue = RockMaterial();
+            settings.FindProperty("_glowWormMaterial").objectReferenceValue = GlowWormMaterial();
             settings.ApplyModifiedPropertiesWithoutUndo();
             generator.Generate();
 
@@ -101,6 +110,7 @@ namespace HollowGlow.Editor
             camera.farClipPlane = 300;
             camera.fieldOfView = 70;
             camera.clearFlags = CameraClearFlags.Skybox;
+            camera.GetUniversalAdditionalCameraData().renderPostProcessing = true;
             cameraObject.AddComponent<AudioListener>();
 
             // Temporary warm lantern so the rock is readable until the glowing things arrive.
@@ -129,6 +139,36 @@ namespace HollowGlow.Editor
             material.SetColor("_SkyTint", new Color(0.5f, 0.6f, 0.7f));
             material.SetFloat("_Exposure", 1.3f);
             AssetDatabase.CreateAsset(material, SkyPath);
+            return material;
+        }
+
+        private static VolumeProfile GlowProfile()
+        {
+            var profile = AssetDatabase.LoadAssetAtPath<VolumeProfile>(PostPath);
+            if (profile != null) return profile;
+            profile = ScriptableObject.CreateInstance<VolumeProfile>();
+            AssetDatabase.CreateAsset(profile, PostPath);
+            var bloom = profile.Add<Bloom>(true);
+            bloom.threshold.Override(1f);
+            bloom.intensity.Override(1.5f);
+            bloom.scatter.Override(0.7f);
+            AssetDatabase.AddObjectToAsset(bloom, profile);
+            AssetDatabase.SaveAssets();
+            return profile;
+        }
+
+        // Emission pushed well past white, so bloom picks it up.
+        private static Material GlowWormMaterial()
+        {
+            var material = AssetDatabase.LoadAssetAtPath<Material>(GlowWormPath);
+            if (material != null) return material;
+            Directory.CreateDirectory(Path.GetDirectoryName(GlowWormPath));
+            material = new Material(Shader.Find("Universal Render Pipeline/Lit"));
+            material.SetColor("_BaseColor", new Color(0.05f, 0.2f, 0.18f));
+            material.EnableKeyword("_EMISSION");
+            material.SetColor("_EmissionColor", new Color(0.3f, 1f, 0.85f) * 4f);
+            material.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeEmissive;
+            AssetDatabase.CreateAsset(material, GlowWormPath);
             return material;
         }
 
