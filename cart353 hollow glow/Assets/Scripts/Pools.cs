@@ -15,10 +15,11 @@ namespace HollowGlow
         private const int TriesPerPool = 8;
 
         public static GameObject Build(Transform parent, CaveSection room, int count, float floorLevel,
-            Material material, Material ringMaterial, System.Random rng, Vector3? keepClear = null)
+            Material material, Material dropletMaterial, System.Random rng, out List<PoolLife.Surface> surfaces,
+            Vector3? keepClear = null)
         {
             var vertices = new List<Vector3>();
-            var surfaces = new List<PoolLife.Surface>();
+            surfaces = new List<PoolLife.Surface>();
             var uvs = new List<Vector2>();
             var triangles = new List<int>();
             Mesh floorMesh = parent.GetComponent<MeshFilter>().sharedMesh;
@@ -68,7 +69,7 @@ namespace HollowGlow
             meshRenderer.sharedMaterial = material;
             meshRenderer.shadowCastingMode = ShadowCastingMode.Off;
             // A room open to the sky has no roof for water to drip from.
-            if (surfaces.Count > 0) pools.AddComponent<PoolLife>().Setup(surfaces, ringMaterial, rng.Next(), room.SkyOpening <= 0);
+            if (surfaces.Count > 0) pools.AddComponent<PoolLife>().Setup(surfaces, dropletMaterial, rng.Next(), room.SkyOpening <= 0);
             return pools;
         }
 

@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.Rendering;
@@ -56,16 +57,24 @@ namespace HollowGlow
         [Header("Rock formations")]
         [SerializeField] private FormationSettings _formations = new FormationSettings();
         [SerializeField] private Material _waterMaterial;
-        [SerializeField] private Material _dripRingMaterial;
+        [SerializeField] private Material _dropletMaterial;
+
+        [Header("Grass")]
+        [SerializeField] private Material _grassMaterial;
+        [SerializeField] private int _mainCaveGrass = 7000;
 
         [Header("Glow-worms")]
         [SerializeField] private Material _glowWormMaterial;
         [SerializeField] private Color _glowWormLight = new Color(0.3f, 1f, 0.85f);
 
         [Header("Sunlight")]
-        [SerializeField] private Color _sunColor = new Color(1f, 0.92f, 0.78f);
-        [SerializeField] private float _sunIntensity = 800f;
+        [SerializeField] private Color _sunColor = new Color(1f, 0.62f, 0.3f);
+        [SerializeField] private float _sunIntensity = 1400f;
         [SerializeField] private float _sunHeight = 15f;
+        // Degrees above the horizon: low for a late-afternoon slant, high enough to reach the floor.
+        [SerializeField, Range(35, 90)] private float _sunElevation = 52f;
+        [SerializeField] private Color _skyFillColor = new Color(0.55f, 0.72f, 1f);
+        [SerializeField] private float _skyFillIntensity = 220f;
 
         [Header("Rock")]
         [SerializeField] private RockSettings _rock = new RockSettings();
@@ -91,6 +100,14 @@ namespace HollowGlow
         private int _hallCount;
         private int _chamberCount;
         private int _lastTemplate = -1;
+
+        private static readonly int SunDirection = Shader.PropertyToID("_SunDirection");
+        private Material _skyAsset;
+
+        private void Awake()
+        {
+            _skyAsset = RenderSettings.skybox;
+        }
 
         private void Start()
         {
@@ -131,7 +148,7 @@ namespace HollowGlow
             GameObject mainPiece = Spawn("Main Cave", main);
             if (_mainSkyOpening > 0) AddSunlight(mainPiece.transform, main);
             // Nothing grows where the player appears.
-            DressRoom(mainPiece.transform, main, main.FloorAt(0.5f));
+            DressRoom(mainPiece.transform, main, main.FloorAt(0.5f), _mainCaveGrass);
 
             AddHall();
 
@@ -179,30 +196,65 @@ namespace HollowGlow
             AddHall();
         }
 
-        // Rock formations, then pools of water in whatever floor is left.
-        private void DressRoom(Transform parent, CaveSection room, Vector3? keepClear = null)
+        // Rock formations, then pools of water in whatever floor is left, then grass around the pools.
+        private void DressRoom(Transform parent, CaveSection room, Vector3? keepClear = null, int grass = 0)
         {
             RockFormations.Build(parent, room, _formations, _rock.FloorLevel, _rockMaterial, _rng, keepClear);
             int pools = RockFormations.Roll(_formations.Pools, _rng);
-            Pools.Build(parent, room, pools, _rock.FloorLevel, _waterMaterial, _dripRingMaterial, _rng, keepClear);
+            Pools.Build(parent, room, pools, _rock.FloorLevel, _waterMaterial, _dropletMaterial, _rng,
+                out List<PoolLife.Surface> water, keepClear);
+            if (grass > 0) Grass.Build(parent, room, grass, _grassMaterial, water, _rng);
         }
 
-        // A spotlight high above the roof opening, slightly tilted, so sun pours down through the hole.
-        // It casts shadows, so the rock around the opening keeps the light out of everything else.
+        // Warm late-day sun pours in through the roof opening at an angle, from a spotlight far off along the sun's
+        // direction and aimed at the middle of the floor, and the sky's sun is moved to match. A wide,
+        // soft blue light from straight above fills the shadows the way open sky does. Both cast shadows,
+        // so the rock around the opening keeps the light out of everything else.
         private void AddSunlight(Transform parent, CaveSection chamber)
         {
             Vector3 floor = chamber.FloorAt(0.5f);
             float ceiling = chamber.CeilingAt(0.5f, _rock.FloorLevel);
-            var sun = new GameObject("Sunlight").AddComponent<Light>();
-            sun.transform.SetParent(parent, false);
-            sun.transform.position = floor + Vector3.up * (ceiling + _sunHeight);
-            sun.transform.rotation = Quaternion.Euler(80f, Lerp(0, 360, _rng.NextDouble()), 0);
-            sun.type = LightType.Spot;
-            sun.color = _sunColor;
-            sun.intensity = _sunIntensity;
-            sun.range = (ceiling + _sunHeight) * 1.6f;
-            sun.spotAngle = 80f;
-            sun.shadows = LightShadows.Soft;
+            // The sun sits off one end of the room, so a low beam runs down the length of the roof opening
+            // instead of hitting its sides.
+            Vector3 along = chamber.FloorAt(0.7f) - chamber.FloorAt(0.3f);
+            along.y = 0;
+            along = along.normalized * (_rng.NextDouble() < 0.5 ? -1 : 1);
+            float elevation = _sunElevation * Mathf.Deg2Rad;
+            Vector3 towardSun = along * Mathf.Cos(elevation) + Vector3.up * Mathf.Sin(elevation);
+            float distance = (ceiling + _sunHeight) / Mathf.Sin(_sunElevation * Mathf.Deg2Rad);
+
+            AddSkyLight(parent, "Sunlight", floor + towardSun * distance, -towardSun,
+                _sunColor, _sunIntensity, 70f, distance * 1.6f);
+            AddSkyLight(parent, "Skylight", floor + Vector3.up * (ceiling + _sunHeight), Vector3.down,
+                _skyFillColor, _skyFillIntensity, 120f, (ceiling + _sunHeight) * 1.6f);
+            SetSkySun(towardSun);
+        }
+
+        private static void AddSkyLight(Transform parent, string name, Vector3 position, Vector3 direction,
+            Color color, float intensity, float angle, float range)
+        {
+            var light = new GameObject(name).AddComponent<Light>();
+            light.transform.SetParent(parent, false);
+            light.transform.SetPositionAndRotation(position, Quaternion.LookRotation(direction));
+            light.type = LightType.Spot;
+            light.color = color;
+            light.intensity = intensity;
+            light.range = range;
+            light.spotAngle = angle;
+            light.shadows = LightShadows.Soft;
+        }
+
+        // While playing, the sky gets its own copy of the material, so moving its sun never touches the asset.
+        private void SetSkySun(Vector3 towardSun)
+        {
+            Material sky = RenderSettings.skybox;
+            if (sky == null || !sky.HasProperty(SunDirection)) return;
+            if (Application.isPlaying && sky == _skyAsset)
+            {
+                sky = new Material(sky) { name = "Sky (playing)" };
+                RenderSettings.skybox = sky;
+            }
+            sky.SetVector(SunDirection, towardSun);
         }
 
         // Lays down the floor points for a section, starting where the last one ended.

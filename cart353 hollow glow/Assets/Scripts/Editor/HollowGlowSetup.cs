@@ -18,8 +18,10 @@ namespace HollowGlow.Editor
         private const string SkyPath = "Assets/Materials/Sky.mat";
         private const string GlowWormPath = "Assets/Materials/Glow Worm.mat";
         private const string WaterPath = "Assets/Materials/Water.mat";
+        private const string DropletPath = "Assets/Materials/Droplet.mat";
         private const string RipplePath = "Assets/Materials/Water Ripples.png";
-        private const string DripRingPath = "Assets/Materials/Drip Ring.mat";
+        private const string GrassPath = "Assets/Materials/Grass.mat";
+        private const string GrassColourPath = "Assets/Materials/Grass Colour.png";
         private const string PostPath = "Assets/Settings/Cave Glow.asset";
 
         static HollowGlowSetup()
@@ -76,7 +78,8 @@ namespace HollowGlow.Editor
             settings.FindProperty("_rockMaterial").objectReferenceValue = RockMaterial();
             settings.FindProperty("_glowWormMaterial").objectReferenceValue = GlowWormMaterial();
             settings.FindProperty("_waterMaterial").objectReferenceValue = WaterMaterial();
-            settings.FindProperty("_dripRingMaterial").objectReferenceValue = DripRingMaterial();
+            settings.FindProperty("_dropletMaterial").objectReferenceValue = DropletMaterial();
+            settings.FindProperty("_grassMaterial").objectReferenceValue = GrassMaterial();
             settings.ApplyModifiedPropertiesWithoutUndo();
             generator.Generate();
 
@@ -133,16 +136,24 @@ namespace HollowGlow.Editor
             return controller;
         }
 
+        // Blue sky, sun and clouds from the Hollow Glow sky shader. An older sky made with another shader
+        // is replaced rather than switched over, since its leftover values (like a much bigger sun) would carry across.
         private static Material SkyMaterial()
         {
+            var shader = Shader.Find("Hollow Glow/Sky");
             var material = AssetDatabase.LoadAssetAtPath<Material>(SkyPath);
-            if (material != null) return material;
+            if (material != null && material.shader == shader)
+            {
+                // Back to the shader's defaults, so tuning the shader reaches the sky on the next rebuild.
+                var defaults = new Material(shader);
+                material.CopyPropertiesFromMaterial(defaults);
+                Object.DestroyImmediate(defaults);
+                EditorUtility.SetDirty(material);
+                return material;
+            }
+            if (material != null) AssetDatabase.DeleteAsset(SkyPath);
             Directory.CreateDirectory(Path.GetDirectoryName(SkyPath));
-            material = new Material(Shader.Find("Skybox/Procedural"));
-            material.SetFloat("_SunSize", 0.05f);
-            material.SetFloat("_AtmosphereThickness", 1.1f);
-            material.SetColor("_SkyTint", new Color(0.5f, 0.6f, 0.7f));
-            material.SetFloat("_Exposure", 1.3f);
+            material = new Material(shader);
             AssetDatabase.CreateAsset(material, SkyPath);
             return material;
         }
@@ -210,37 +221,6 @@ namespace HollowGlow.Editor
             return material;
         }
 
-        // A faint pale ring for drips to spread across the water.
-        private static Material DripRingMaterial()
-        {
-            var material = AssetDatabase.LoadAssetAtPath<Material>(DripRingPath);
-            if (material == null)
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(DripRingPath));
-                material = new Material(Shader.Find("Universal Render Pipeline/Unlit"));
-                AssetDatabase.CreateAsset(material, DripRingPath);
-            }
-            material.SetColor("_BaseColor", new Color(0.75f, 0.9f, 0.95f, 0.45f));
-            MakeTransparent(material);
-            EditorUtility.SetDirty(material);
-            return material;
-        }
-
-        // URP's own material editor normally does this when Surface Type is switched to Transparent.
-        private static void MakeTransparent(Material material)
-        {
-            material.SetFloat("_Surface", 1f);
-            material.SetFloat("_Blend", 0f);
-            material.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
-            material.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
-            material.SetFloat("_SrcBlendAlpha", (float)BlendMode.One);
-            material.SetFloat("_DstBlendAlpha", (float)BlendMode.OneMinusSrcAlpha);
-            material.SetFloat("_ZWrite", 0f);
-            material.SetOverrideTag("RenderType", "Transparent");
-            material.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
-            material.renderQueue = (int)RenderQueue.Transparent;
-        }
-
         // A tiling normal map of soft, overlapping ripples, drawn from a handful of sine waves whose
         // directions all repeat across the square, so the edges match up.
         private static Texture2D RippleTexture()
@@ -280,6 +260,83 @@ namespace HollowGlow.Editor
             importer.wrapMode = TextureWrapMode.Repeat;
             importer.SaveAndReimport();
             return AssetDatabase.LoadAssetAtPath<Texture2D>(RipplePath);
+        }
+
+        // Falling droplets: pale, unlit and slightly see-through.
+        private static Material DropletMaterial()
+        {
+            var material = AssetDatabase.LoadAssetAtPath<Material>(DropletPath);
+            if (material == null)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(DropletPath));
+                material = new Material(Shader.Find("Universal Render Pipeline/Unlit"));
+                AssetDatabase.CreateAsset(material, DropletPath);
+            }
+            material.SetColor("_BaseColor", new Color(0.75f, 0.9f, 0.95f, 0.45f));
+            MakeTransparent(material);
+            EditorUtility.SetDirty(material);
+            return material;
+        }
+
+        // URP's own material editor normally does this when Surface Type is switched to Transparent.
+        private static void MakeTransparent(Material material)
+        {
+            material.SetFloat("_Surface", 1f);
+            material.SetFloat("_Blend", 0f);
+            material.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
+            material.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
+            material.SetFloat("_SrcBlendAlpha", (float)BlendMode.One);
+            material.SetFloat("_DstBlendAlpha", (float)BlendMode.OneMinusSrcAlpha);
+            material.SetFloat("_ZWrite", 0f);
+            material.SetOverrideTag("RenderType", "Transparent");
+            material.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            material.renderQueue = (int)RenderQueue.Transparent;
+        }
+
+        // Lit like the rock, drawn on both sides, and coloured by height up each blade.
+        private static Material GrassMaterial()
+        {
+            var material = AssetDatabase.LoadAssetAtPath<Material>(GrassPath);
+            if (material == null)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(GrassPath));
+                material = new Material(Shader.Find("Universal Render Pipeline/Lit"));
+                AssetDatabase.CreateAsset(material, GrassPath);
+            }
+            material.SetTexture("_BaseMap", GrassColour());
+            material.SetColor("_BaseColor", Color.white);
+            material.SetFloat("_Smoothness", 0.15f);
+            material.SetFloat("_Cull", (float)CullMode.Off);
+            EditorUtility.SetDirty(material);
+            return material;
+        }
+
+        // A strip of colour from the root of a blade (bottom) to its tip (top): deep green in the shade
+        // at the base, through fresh green, to sun-bleached yellow at the tips.
+        private static Texture2D GrassColour()
+        {
+            var texture = AssetDatabase.LoadAssetAtPath<Texture2D>(GrassColourPath);
+            if (texture != null) return texture;
+
+            const int height = 64;
+            var root = new Color(0.07f, 0.2f, 0.05f);
+            var middle = new Color(0.27f, 0.52f, 0.12f);
+            var tip = new Color(0.78f, 0.8f, 0.32f);
+            var image = new Texture2D(4, height, TextureFormat.RGBA32, false);
+            for (int y = 0; y < height; y++)
+            {
+                float s = (float)y / (height - 1);
+                Color colour = s < 0.55f ? Color.Lerp(root, middle, s / 0.55f) : Color.Lerp(middle, tip, (s - 0.55f) / 0.45f);
+                for (int x = 0; x < 4; x++) image.SetPixel(x, y, colour);
+            }
+            File.WriteAllBytes(GrassColourPath, image.EncodeToPNG());
+            Object.DestroyImmediate(image);
+            AssetDatabase.ImportAsset(GrassColourPath);
+            var importer = (TextureImporter)AssetImporter.GetAtPath(GrassColourPath);
+            importer.wrapMode = TextureWrapMode.Clamp;
+            importer.mipmapEnabled = false;
+            importer.SaveAndReimport();
+            return AssetDatabase.LoadAssetAtPath<Texture2D>(GrassColourPath);
         }
 
         private static Material RockMaterial()
