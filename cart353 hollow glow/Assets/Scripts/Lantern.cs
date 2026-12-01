@@ -4,17 +4,19 @@ using UnityEngine.Rendering;
 
 namespace HollowGlow
 {
-    // lantern on the floor where the daylight ends, E to pick up
-    // then you carry it and it lights the caves
+    // lantern on the floor where the daylight ends, E to pick up, Q to drop
+    // carried in the left hand, lights the caves
     public class Lantern : MonoBehaviour
     {
-        private const float PickupDistance = 2.2f;
-        private static readonly Vector3 HeldPosition = new Vector3(0.32f, -0.36f, 0.55f);
+        // left side, where the sprite hand holds it
+        private static readonly Vector3 HeldPosition = new Vector3(-0.32f, -0.36f, 0.55f);
 
         // true = sprite hands, false = 3d lantern
         private const bool SpriteHands = true;
 
         private PlayerController _player;
+        private Transform _home; // the cave piece it goes back into when dropped
+        private LanternHands _hands;
         private Light _light;
         private bool _held;
         private bool _inReach;
@@ -28,6 +30,7 @@ namespace HollowGlow
             lantern.transform.SetParent(parent, false);
             lantern.transform.position = position;
             lantern._player = player;
+            lantern._home = parent;
             lantern.BuildBody(metal, flame);
             return lantern;
         }
@@ -41,10 +44,14 @@ namespace HollowGlow
                 float time = Time.time;
                 transform.localPosition = HeldPosition + new Vector3(Mathf.Sin(time * 1.3f) * 0.01f, Mathf.Sin(time * 2.1f) * 0.008f, 0);
                 transform.localRotation = Quaternion.Euler(Mathf.Sin(time * 1.7f) * 2f, 0, Mathf.Sin(time * 1.3f) * 3f);
+                // Q drops the pickaxe first, lantern only once the pickaxe is gone
+                if (Keyboard.current != null && Keyboard.current.qKey.wasPressedThisFrame && !Pickaxe.Carried
+                    && Pickaxe.DroppedFrame != Time.frameCount)
+                    Drop();
                 return;
             }
 
-            _inReach = Vector3.Distance(_player.transform.position, transform.position) < PickupDistance;
+            _inReach = Vector3.Distance(_player.transform.position, transform.position) < Carry.PickupDistance;
             if (_inReach && Keyboard.current != null && Keyboard.current.eKey.wasPressedThisFrame) PickUp();
         }
 
@@ -74,16 +81,29 @@ namespace HollowGlow
             {
                 // sprite hands: hide the 3d lantern, keep its light
                 foreach (MeshRenderer part in GetComponentsInChildren<MeshRenderer>()) part.enabled = false;
-                view.gameObject.AddComponent<LanternHands>().Setup(_light, _player.transform);
+                _hands = view.gameObject.AddComponent<LanternHands>();
+                _hands.Setup(_light, _player.transform);
             }
+        }
+
+        // back on the floor in front of you, dim glow again
+        private void Drop()
+        {
+            _held = false;
+            Carried = false;
+            if (_hands != null) Destroy(_hands);
+            transform.SetParent(_home, true);
+            transform.SetPositionAndRotation(Carry.DropSpot(_player.transform), Carry.DropTurn(_player.transform));
+            foreach (MeshRenderer part in GetComponentsInChildren<MeshRenderer>()) part.enabled = true;
+            AddCollider();
+            _light.intensity = 1.2f;
+            _light.range = 4f;
+            _light.shadows = LightShadows.None;
         }
 
         private void OnGUI()
         {
-            if (!_inReach) return;
-            var style = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontSize = 22 };
-            style.normal.textColor = new Color(1f, 0.92f, 0.78f);
-            GUI.Label(new Rect(0, Screen.height * 0.7f, Screen.width, 40), "Press E to pick up the lantern", style);
+            if (_inReach) Carry.Prompt("Press E to pick up the lantern", 0);
         }
 
         // little iron lantern: base, cap, posts, glass, handle
@@ -113,7 +133,12 @@ namespace HollowGlow
             _light.range = 4f;
             _light.shadows = LightShadows.None;
 
-            // one collider so it sits on the floor
+            AddCollider();
+        }
+
+        // one collider so it sits on the floor
+        private void AddCollider()
+        {
             var box = gameObject.AddComponent<BoxCollider>();
             box.center = new Vector3(0, 0.2f, 0);
             box.size = new Vector3(0.18f, 0.4f, 0.18f);

@@ -271,7 +271,7 @@ namespace HollowGlow
             {
                 SpawnPlayer(main);
                 // lantern by the first hall unless you already have it
-                if (!Lantern.Carried) PlaceLantern(mainPiece.transform, main);
+                PlaceGear(mainPiece.transform, main);
             }
             Debug.Log($"Hollow Glow cave generated with seed {seed}");
         }
@@ -509,15 +509,21 @@ namespace HollowGlow
         }
 
         // lantern spot, near the end of the main cave, a bit to the side
-        private void PlaceLantern(Transform parent, CaveSection main)
+        // lantern + pickaxe side by side, unless you're already carrying them
+        private void PlaceGear(Transform parent, CaveSection main)
         {
-            Vector3 spot = main.FloorAt(0.86f);
             Vector3 ahead = main.FloorAt(0.88f) - main.FloorAt(0.84f);
-            spot += Vector3.Cross(Vector3.up, ahead).normalized * 1.2f + Vector3.up * 2f;
+            Vector3 side = Vector3.Cross(Vector3.up, ahead).normalized;
             Physics.SyncTransforms();
-            if (Physics.Raycast(spot, Vector3.down, out RaycastHit floor, 6f)) spot = floor.point;
-            Lantern.Create(parent, spot, _lanternMetal, _lanternFlame, _player);
+            if (!Lantern.Carried) Lantern.Create(parent, FloorNear(main.FloorAt(0.86f) + side * 1.2f), _lanternMetal, _lanternFlame, _player);
+            if (!Pickaxe.Carried)
+                Pickaxe.Create(parent, FloorNear(main.FloorAt(0.86f) + side * 1.9f), Quaternion.LookRotation(ahead.normalized) * Quaternion.Euler(0, 70f, 0),
+                    _lanternMetal, _rootMaterial, _player);
         }
+
+        // drops a point straight down onto whatever's below it
+        private static Vector3 FloorNear(Vector3 spot) =>
+            Physics.Raycast(spot + Vector3.up * 2f, Vector3.down, out RaycastHit floor, 6f) ? floor.point : spot;
 
         // put the player in the middle of the main cave facing the hall
         private void SpawnPlayer(CaveSection main)

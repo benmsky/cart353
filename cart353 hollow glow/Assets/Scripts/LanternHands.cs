@@ -2,8 +2,9 @@ using UnityEngine;
 
 namespace HollowGlow
 {
-    // doom/duke style hands holding the lantern, drawn pixel by pixel in code
+    // doom/duke style left hand holding the lantern, drawn pixel by pixel in code
     // flame flickers, raises up on pickup, bobs when walking
+    // drawn as a right hand then flipped so it sits on the left
     public class LanternHands : MonoBehaviour
     {
         // wide so the arm can go off the bottom right corner
@@ -53,7 +54,7 @@ namespace HollowGlow
         private void OnGUI()
         {
             if (_frames == null || Event.current.type != EventType.Repaint) return;
-            // a bit over half the screen tall, low and right of centre
+            // a bit over half the screen tall, low and left of centre
             float drawn = Screen.height * 0.62f;
             float pixel = drawn / Height;
             float swing = 0.55f + 0.45f * _bobAmount;
@@ -61,10 +62,11 @@ namespace HollowGlow
             float bobY = Mathf.Abs(Mathf.Cos(_bobPhase)) * 6f * pixel * swing;
             float raise = 1f - Mathf.SmoothStep(0, 1, _raised);
             // snap to whole pixels so it doesn't shimmer
-            float x = Mathf.Round((Screen.width * 0.6f - 64f * pixel + bobX) / pixel) * pixel;
+            // flipped, so the lantern (sprite x 60) lands at about a third of the way across
+            float x = Mathf.Round((Screen.width * 0.34f - (Width - 60f) * pixel + bobX) / pixel) * pixel;
             // tucked under the bottom edge so the arm never shows its end while bobbing
             float y = Mathf.Round((Screen.height - drawn + 3f * pixel + bobY + raise * drawn) / pixel) * pixel;
-            GUI.DrawTexture(new Rect(x, y, Width * pixel, drawn), _frames[Frame()]);
+            GUI.DrawTextureWithTexCoords(new Rect(x, y, Width * pixel, drawn), _frames[Frame()], new Rect(1, 0, -1, 1));
         }
 
         private void OnDestroy()
@@ -73,8 +75,8 @@ namespace HollowGlow
             foreach (Texture2D frame in _frames) Destroy(frame);
         }
 
-        // draws one frame, x right y up
-        private static class HandArt
+        // draws one frame, x right y up. helpers are shared with the pickaxe hand
+        internal static class HandArt
         {
             private static readonly Color Skin = new Color(0.78f, 0.52f, 0.34f);
             private static readonly Color Metal = new Color(0.16f, 0.14f, 0.12f);
@@ -106,38 +108,39 @@ namespace HollowGlow
                 for (int x = 0; x < Width; x++)
                     colours[y * Width + x] = Shade(new Vector2(x + 0.5f, y + 0.5f), frame, out parts[y * Width + x]);
 
-                // outline around everything + creases where parts overlap
-                var pixels = new Color[Width * Height];
-                for (int y = 0; y < Height; y++)
-                for (int x = 0; x < Width; x++)
-                {
-                    int i = y * Width + x;
-                    int part = parts[i];
-                    if (part == 0)
-                    {
-                        bool touches = Part(parts, x - 1, y) > 0 || Part(parts, x + 1, y) > 0 || Part(parts, x, y - 1) > 0 || Part(parts, x, y + 1) > 0;
-                        pixels[i] = touches ? new Color(0.03f, 0.02f, 0.02f, 1f) : Color.clear;
-                        continue;
-                    }
-                    Color colour = colours[i];
-                    // only skin and sleeve get creases
-                    if (part >= (int)Layer.Arm && (InFront(parts, x - 1, y, part) || InFront(parts, x + 1, y, part) ||
-                                                   InFront(parts, x, y - 1, part) || InFront(parts, x, y + 1, part)))
-                        colour *= 0.42f;
-                    colour.a = 1f;
-                    pixels[i] = Dither(colour, x, y);
-                }
-                texture.SetPixels(pixels);
+                // only skin and sleeve get creases
+                texture.SetPixels(Ink(colours, parts, Width, Height, (int)Layer.Arm));
                 texture.Apply();
                 return texture;
             }
 
+            // outline around everything + creases where a part sits behind a later one, then dither
+            internal static Color[] Ink(Color[] colours, int[] parts, int width, int height, int creaseFrom)
+            {
+                int Part(int x, int y) => x < 0 || y < 0 || x >= width || y >= height ? 0 : parts[y * width + x];
+                var pixels = new Color[width * height];
+                for (int y = 0; y < height; y++)
+                for (int x = 0; x < width; x++)
+                {
+                    int i = y * width + x;
+                    int part = parts[i];
+                    if (part == 0)
+                    {
+                        bool touches = Part(x - 1, y) > 0 || Part(x + 1, y) > 0 || Part(x, y - 1) > 0 || Part(x, y + 1) > 0;
+                        pixels[i] = touches ? new Color(0.03f, 0.02f, 0.02f, 1f) : Color.clear;
+                        continue;
+                    }
+                    Color colour = colours[i];
+                    if (part >= creaseFrom && (Part(x - 1, y) > part || Part(x + 1, y) > part || Part(x, y - 1) > part || Part(x, y + 1) > part))
+                        colour *= 0.42f;
+                    colour.a = 1f;
+                    pixels[i] = Dither(colour, x, y);
+                }
+                return pixels;
+            }
+
             // parts back to front
             private enum Layer { None, Lantern, Bail, Arm, Sleeve, Fist, Finger4, Finger3, Finger2, Finger1, Thumb }
-
-            private static int Part(int[] parts, int x, int y) => x < 0 || y < 0 || x >= Width || y >= Height ? 0 : parts[y * Width + x];
-
-            private static bool InFront(int[] parts, int x, int y, int part) => Part(parts, x, y) > part;
 
             // colour + part for one pixel
             private static Color Shade(Vector2 p, int frame, out int part)
@@ -267,7 +270,7 @@ namespace HollowGlow
             }
 
             // tapered tube a to b, gives normal + how far inside the edge
-            private static bool Capsule(Vector2 p, Vector2 a, Vector2 b, float ra, float rb, out Vector3 normal, out float edge, out float t)
+            internal static bool Capsule(Vector2 p, Vector2 a, Vector2 b, float ra, float rb, out Vector3 normal, out float edge, out float t)
             {
                 Vector2 ab = b - a;
                 t = Mathf.Clamp01(Vector2.Dot(p - a, ab) / ab.sqrMagnitude);
@@ -285,7 +288,7 @@ namespace HollowGlow
             }
 
             // squashed ball for the fist
-            private static bool Blob(Vector2 p, Vector2 centre, Vector2 half, out Vector3 normal, out float edge)
+            internal static bool Blob(Vector2 p, Vector2 centre, Vector2 half, out Vector3 normal, out float edge)
             {
                 Vector2 local = new Vector2((p.x - centre.x) / half.x, (p.y - centre.y) / half.y);
                 float r = Mathf.Pow(Mathf.Pow(Mathf.Abs(local.x), 3f) + Mathf.Pow(Mathf.Abs(local.y), 3f), 1f / 3f);
@@ -305,7 +308,7 @@ namespace HollowGlow
             }
 
             // posterize + dither
-            private static Color Dither(Color colour, int x, int y)
+            internal static Color Dither(Color colour, int x, int y)
             {
                 const float levels = 18f;
                 float nudge = (Bayer[(y % 4) * 4 + x % 4] / 16f - 0.5f) / levels;
