@@ -48,6 +48,8 @@ namespace HollowGlow
             formations.transform.SetParent(parent, false);
             // Only the room's own rock counts as somewhere to stand or hang from, never another piece.
             Collider rock = parent.GetComponent<Collider>();
+            // Mounds and broken stone around the foot of each piece, so it grows out of the rock.
+            var footings = new Footings(rock);
 
             for (int i = Roll(settings.WallSlabs, rng); i > 0; i--)
                 AddWallSlab(formations.transform, room, rock, kit.WallSlabs, rng, keepClear);
@@ -60,7 +62,11 @@ namespace HollowGlow
                 if (piece == null) break;
                 float girth = Lerp(0.8f, 1.6f, rng.NextDouble());
                 float stretch = (ceiling.y - floor.y + 1f) / piece.Mesh.bounds.size.y;
-                Place(formations.transform, piece, Seat(piece, floor, stretch, 0.08f), Spin(rng), new Vector3(girth, stretch, girth));
+                Place(formations.transform, piece, Seat(piece, floor, rock, girth, stretch, 0.08f), Spin(rng),
+                    new Vector3(girth, stretch, girth));
+                float girthRadius = Footprint(piece, girth);
+                Grow(footings, floor, Vector3.up, girthRadius, rng);
+                footings.Mound(ceiling, Vector3.down, girthRadius * 1.4f + 0.3f, girthRadius * 0.4f, rng);
             }
 
             for (int i = Roll(settings.Stalagmites, rng); i > 0; i--)
@@ -72,10 +78,12 @@ namespace HollowGlow
                 // Under open sky there's no roof to stop a stalagmite, so any height goes.
                 float roomHeight = hasCeiling ? ceiling.y - floor.y : 10f;
                 float size = Lerp(0.5f, 1.3f, rng.NextDouble()) * Mathf.Min(1f, roomHeight * 0.55f / piece.Mesh.bounds.size.y);
-                Place(formations.transform, piece, Seat(piece, floor, size, 0.08f), Spin(rng), Vector3.one * size);
+                Place(formations.transform, piece, Seat(piece, floor, rock, size, size, 0.08f), Spin(rng), Vector3.one * size);
+                Grow(footings, floor, Vector3.up, Footprint(piece, size), rng);
             }
 
-            for (int i = Roll(settings.Stalactites, rng); i > 0; i--)
+            // Under an open roof, anything hanging from the rim would look like it floats against the sky.
+            for (int i = room.SkyOpening > 0 ? 0 : Roll(settings.Stalactites, rng); i > 0; i--)
             {
                 if (!FindSpot(room, floorLevel, rng, keepClear, out Vector3 floor, out Vector3 ceiling, out bool hasCeiling, rock)
                     || !hasCeiling) continue;
@@ -85,6 +93,8 @@ namespace HollowGlow
                 // Its top edge pushed half a metre up into the roof, so a sloping ceiling never leaves a gap.
                 Place(formations.transform, piece, ceiling + Vector3.up * (0.5f - piece.Mesh.bounds.max.y * size), Spin(rng),
                     Vector3.one * size);
+                float hangRadius = Footprint(piece, size);
+                footings.Mound(ceiling, Vector3.down, hangRadius * 1.5f + 0.25f, hangRadius * 0.45f, rng);
             }
 
             for (int i = Roll(settings.Boulders, rng); i > 0; i--)
@@ -97,17 +107,50 @@ namespace HollowGlow
                 if (InPool(floor, pools, footprint + 0.5f)) continue;
                 if (keepClear.HasValue && Vector3.Distance(floor, keepClear.Value) < footprint + 4f) continue;
                 // Sunk a little, as if it fell long ago and settled.
-                Place(formations.transform, piece, Seat(piece, floor, size, 0.2f), Spin(rng), Vector3.one * size);
+                Place(formations.transform, piece, Seat(piece, floor, rock, size, size, 0.2f), Spin(rng), Vector3.one * size);
+                // A boulder only needs a little earth banked against it and a few chips knocked off.
+                footings.Mound(floor, Vector3.up, footprint * 1.3f + 0.2f, footprint * 0.25f, rng);
+                footings.Rubble(floor, Vector3.up, footprint * 1.4f + 0.3f, Mathf.Clamp(footprint * 0.18f, 0.06f, 0.25f), rng.Next(1, 4), rng);
             }
+            footings.Build(parent, "Rock Footings");
             return formations;
+        }
+
+        // How far a piece reaches out from its middle, at the size it's placed.
+        private static float Footprint(RockPiece piece, float scaleXZ) =>
+            Mathf.Max(piece.Mesh.bounds.extents.x, piece.Mesh.bounds.extents.z) * scaleXZ;
+
+        // A swell of rock around the foot of a column or stalagmite, with broken stone scattered round it.
+        private static void Grow(Footings footings, Vector3 foot, Vector3 up, float radius, System.Random rng)
+        {
+            footings.Mound(foot, up, radius * 1.6f + 0.3f, radius * 0.5f, rng);
+            footings.Rubble(foot, up, radius * 1.8f + 0.4f, Mathf.Clamp(radius * 0.25f, 0.08f, 0.35f), rng.Next(3, 8), rng);
         }
 
         // Where a piece's pivot goes so its lowest point sits on the floor, sunk by a share of its height.
         // Some models have their pivot at the base and some in the middle, so this works from the bounds.
-        private static Vector3 Seat(RockPiece piece, Vector3 floor, float scaleY, float sink)
+        // The floor is bumpy, so it settles onto the lowest ground anywhere under its footprint, never
+        // leaving an edge hanging over a dip.
+        private static Vector3 Seat(RockPiece piece, Vector3 floor, Collider rock, float scaleXZ, float scaleY, float sink)
         {
             Bounds bounds = piece.Mesh.bounds;
-            return floor + Vector3.up * (-bounds.min.y - bounds.size.y * sink) * scaleY;
+            float footprint = Mathf.Max(bounds.extents.x, bounds.extents.z) * scaleXZ * 0.8f;
+            floor.y = LowestFloor(floor, footprint, rock, floor.y);
+            return floor + Vector3.up * (-bounds.min.y * scaleY - bounds.size.y * sink * scaleY);
+        }
+
+        // The lowest point of the room's floor at a spot and in a ring around it.
+        private static float LowestFloor(Vector3 centre, float radius, Collider rock, float fallback)
+        {
+            float lowest = fallback;
+            for (int p = 0; p < 6; p++)
+            {
+                float angle = p / 6f * Mathf.PI * 2f;
+                Vector3 probe = centre + new Vector3(Mathf.Cos(angle), 0, Mathf.Sin(angle)) * radius + Vector3.up * 1.5f;
+                if (Physics.Raycast(probe, Vector3.down, out RaycastHit hit, 4f) && hit.collider == rock)
+                    lowest = Mathf.Min(lowest, hit.point.y);
+            }
+            return lowest;
         }
 
         private static bool InPool(Vector3 point, List<PoolLife.Surface> pools, float margin)
@@ -149,11 +192,17 @@ namespace HollowGlow
             float size = Lerp(0.25f, 0.5f, rng.NextDouble());
             float depth = piece.Mesh.bounds.extents.z * size;
             Vector3 position = wall.point - face * depth * Lerp(0.6f, 1f, rng.NextDouble());
-            // Down to the floor in front of the slab, and a little below it.
-            if (Physics.Raycast(wall.point + face * 0.8f + Vector3.up, Vector3.down, out RaycastHit floor, 6f) && floor.collider == rock)
-                position.y = floor.point.y - piece.Mesh.bounds.size.y * size * 0.1f;
-            else
-                position.y = path.y - 0.4f;
+            // Down to the lowest floor anywhere along the slab's face, and a little below it.
+            float slabWidth = piece.Mesh.bounds.extents.x * size;
+            Vector3 along = Vector3.Cross(Vector3.up, face).normalized;
+            float floorY = float.MaxValue;
+            for (int p = -2; p <= 2; p++)
+            {
+                Vector3 probe = wall.point + face * 0.8f + along * slabWidth * p * 0.5f + Vector3.up;
+                if (Physics.Raycast(probe, Vector3.down, out RaycastHit floor, 6f) && floor.collider == rock)
+                    floorY = Mathf.Min(floorY, floor.point.y);
+            }
+            position.y = (floorY < float.MaxValue ? floorY : path.y) - piece.Mesh.bounds.size.y * size * 0.1f;
             Place(parent, piece, position, facing, Vector3.one * size);
         }
 

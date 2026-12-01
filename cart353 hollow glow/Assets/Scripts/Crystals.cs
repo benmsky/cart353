@@ -18,6 +18,8 @@ namespace HollowGlow
         {
             Physics.SyncTransforms();
             Collider rock = parent.GetComponent<Collider>();
+            // A mound of rock around the foot of each cluster, and broken stone where it pushed its way out.
+            var footings = new Footings(rock);
             var vertices = new List<Vector3>();
             var along = new List<Vector2>();
             var phases = new List<Vector2>();
@@ -41,6 +43,10 @@ namespace HollowGlow
                 int crystals = rng.Next(3, 10);
                 float hero = Lerp(0.5f, 1f, rng.NextDouble()) * maxLength;
                 glows.Add((hit.point + hit.normal * hero * 0.6f, hero));
+                footings.Mound(hit.point, hit.normal, hero * 0.5f + 0.25f, hero * 0.2f, rng);
+                // Stones only stay put on ground that's fairly level.
+                if (hit.normal.y > 0.3f)
+                    footings.Rubble(hit.point, hit.normal, hero * 0.9f + 0.3f, Mathf.Clamp(hero * 0.08f, 0.05f, 0.22f), rng.Next(5, 13), rng);
                 for (int i = 0; i < crystals; i++)
                 {
                     // The first is the biggest; the rest are smaller and lean further out.
@@ -52,6 +58,8 @@ namespace HollowGlow
                         (float)rng.NextDouble(), rng);
                 }
             }
+
+            footings.Build(parent, "Crystal Footings");
 
             var mesh = new Mesh { name = "Crystals", indexFormat = IndexFormat.UInt32 };
             mesh.SetVertices(vertices);

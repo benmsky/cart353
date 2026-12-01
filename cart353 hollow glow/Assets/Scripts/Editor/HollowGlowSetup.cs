@@ -20,6 +20,10 @@ namespace HollowGlow.Editor
         private const string GlowMotePath = "Assets/Materials/Glow Mote.mat";
         private const string CrystalPath = "Assets/Materials/Crystal.mat";
         private const string RootPath = "Assets/Materials/Root.mat";
+        private const string PetalPath = "Assets/Materials/Petals.mat";
+        private const string PetalPalettePath = "Assets/Materials/Petal Palette.png";
+        private const string LanternMetalPath = "Assets/Materials/Lantern Metal.mat";
+        private const string LanternFlamePath = "Assets/Materials/Lantern Flame.mat";
         private const string SoftDotPath = "Assets/Materials/Soft Dot.png";
         private const string WaterPath = "Assets/Materials/Water.mat";
         private const string DropletPath = "Assets/Materials/Droplet.mat";
@@ -94,6 +98,9 @@ namespace HollowGlow.Editor
             settings.FindProperty("_waterMaterial").objectReferenceValue = WaterMaterial();
             settings.FindProperty("_dropletMaterial").objectReferenceValue = DropletMaterial();
             settings.FindProperty("_grassMaterial").objectReferenceValue = GrassMaterial();
+            settings.FindProperty("_petalMaterial").objectReferenceValue = PetalMaterial();
+            settings.FindProperty("_lanternMetal").objectReferenceValue = LanternMetalMaterial();
+            settings.FindProperty("_lanternFlame").objectReferenceValue = LanternFlameMaterial();
             settings.ApplyModifiedPropertiesWithoutUndo();
             generator.UseRockKit(BuildRockKit());
             EditorUtility.SetDirty(generator);
@@ -484,6 +491,79 @@ namespace HollowGlow.Editor
             material.SetTexture("_BumpMap", PackTexture($"{name}_normal.png", true));
             material.EnableKeyword("_NORMALMAP");
             MakeMatte(material);
+            EditorUtility.SetDirty(material);
+            return material;
+        }
+
+        // Wildflower petals: lit, matte and two-sided, coloured from a little palette strip.
+        private static Material PetalMaterial()
+        {
+            var material = AssetDatabase.LoadAssetAtPath<Material>(PetalPath);
+            if (material == null)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(PetalPath));
+                material = new Material(Shader.Find("Universal Render Pipeline/Lit"));
+                AssetDatabase.CreateAsset(material, PetalPath);
+            }
+            material.SetTexture("_BaseMap", PetalPalette());
+            material.SetColor("_BaseColor", Color.white);
+            material.SetFloat("_Cull", (float)CullMode.Off);
+            MakeMatte(material);
+            EditorUtility.SetDirty(material);
+            return material;
+        }
+
+        // Four soft petal colours side by side (butter yellow, white, lilac, coral), then the flower centre.
+        private static Texture2D PetalPalette()
+        {
+            var texture = AssetDatabase.LoadAssetAtPath<Texture2D>(PetalPalettePath);
+            if (texture != null) return texture;
+            var colours = new[]
+            {
+                new Color(1f, 0.86f, 0.35f), new Color(0.96f, 0.95f, 0.9f), new Color(0.75f, 0.6f, 0.95f),
+                new Color(1f, 0.55f, 0.42f), new Color(0.45f, 0.3f, 0.1f),
+            };
+            var image = new Texture2D(colours.Length, 1, TextureFormat.RGBA32, false);
+            for (int x = 0; x < colours.Length; x++) image.SetPixel(x, 0, colours[x]);
+            File.WriteAllBytes(PetalPalettePath, image.EncodeToPNG());
+            Object.DestroyImmediate(image);
+            AssetDatabase.ImportAsset(PetalPalettePath);
+            var importer = (TextureImporter)AssetImporter.GetAtPath(PetalPalettePath);
+            importer.filterMode = FilterMode.Point;
+            importer.wrapMode = TextureWrapMode.Clamp;
+            importer.mipmapEnabled = false;
+            importer.SaveAndReimport();
+            return AssetDatabase.LoadAssetAtPath<Texture2D>(PetalPalettePath);
+        }
+
+        // Dark iron for the lantern's frame.
+        private static Material LanternMetalMaterial()
+        {
+            var material = AssetDatabase.LoadAssetAtPath<Material>(LanternMetalPath);
+            if (material == null)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(LanternMetalPath));
+                material = new Material(Shader.Find("Universal Render Pipeline/Lit"));
+                AssetDatabase.CreateAsset(material, LanternMetalPath);
+            }
+            material.SetColor("_BaseColor", new Color(0.09f, 0.08f, 0.07f));
+            material.SetFloat("_Metallic", 0.6f);
+            material.SetFloat("_Smoothness", 0.3f);
+            EditorUtility.SetDirty(material);
+            return material;
+        }
+
+        // The glowing glass: unlit and brighter than white, so it blooms like a flame behind glass.
+        private static Material LanternFlameMaterial()
+        {
+            var material = AssetDatabase.LoadAssetAtPath<Material>(LanternFlamePath);
+            if (material == null)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(LanternFlamePath));
+                material = new Material(Shader.Find("Universal Render Pipeline/Unlit"));
+                AssetDatabase.CreateAsset(material, LanternFlamePath);
+            }
+            material.SetColor("_BaseColor", new Color(2.6f, 1.7f, 0.8f));
             EditorUtility.SetDirty(material);
             return material;
         }

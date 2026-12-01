@@ -93,6 +93,13 @@ namespace HollowGlow
         [Header("Grass")]
         [SerializeField] private Material _grassMaterial;
         [SerializeField] private int _mainCaveGrass = 7000;
+        [SerializeField] private Material _petalMaterial;
+        [SerializeField] private int _mainCaveFerns = 22;
+        [SerializeField] private int _mainCaveFlowerPatches = 12;
+
+        [Header("Lantern")]
+        [SerializeField] private Material _lanternMetal;
+        [SerializeField] private Material _lanternFlame;
 
         [Header("Glow-worms")]
         [SerializeField] private Material _glowWormMaterial;
@@ -265,7 +272,12 @@ namespace HollowGlow
 
             AddHall();
 
-            if (_player != null && Application.isPlaying) SpawnPlayer(main);
+            if (_player != null && Application.isPlaying)
+            {
+                SpawnPlayer(main);
+                // A lantern waits where the daylight ends, unless the player is already carrying one.
+                if (!Lantern.Carried) PlaceLantern(mainPiece.transform, main);
+            }
             Debug.Log($"Hollow Glow cave generated with seed {seed}");
         }
 
@@ -368,7 +380,12 @@ namespace HollowGlow
             Pools.Build(parent, room, pools, _rock.FloorLevel, _waterMaterial, _dropletMaterial, _rng,
                 out List<PoolLife.Surface> water, keepClear);
             RockFormations.Build(parent, room, _formations, _rockKit, _rock.FloorLevel, water, _rng, keepClear);
-            if (grass > 0) Grass.Build(parent, room, grass, _grassMaterial, water, _rng);
+            if (grass > 0)
+            {
+                Grass.Build(parent, room, grass, _grassMaterial, water, _rng);
+                Plants.Build(parent, room, _mainCaveFerns, _mainCaveFlowerPatches, _rock.FloorLevel, _grassMaterial, _petalMaterial,
+                    water, _rng);
+            }
         }
 
         // Warm late-day sun pours in through the roof opening at an angle, from a spotlight far off along the sun's
@@ -495,6 +512,17 @@ namespace HollowGlow
         {
             if (Application.isPlaying) Destroy(target);
             else DestroyImmediate(target);
+        }
+
+        // On the floor near the far end of the main cave, just before the first hall, a little to one side.
+        private void PlaceLantern(Transform parent, CaveSection main)
+        {
+            Vector3 spot = main.FloorAt(0.86f);
+            Vector3 ahead = main.FloorAt(0.88f) - main.FloorAt(0.84f);
+            spot += Vector3.Cross(Vector3.up, ahead).normalized * 1.2f + Vector3.up * 2f;
+            Physics.SyncTransforms();
+            if (Physics.Raycast(spot, Vector3.down, out RaycastHit floor, 6f)) spot = floor.point;
+            Lantern.Create(parent, spot, _lanternMetal, _lanternFlame, _player);
         }
 
         // Stand the player on the floor in the middle of the main cave, facing toward the hall.
