@@ -18,6 +18,12 @@ namespace HollowGlow
         [Range(0, 1)] public float SkyOpening;
         // How many glow-worms hang from the ceiling.
         public int GlowWorms;
+        // How many crystal clusters grow from the rock.
+        public int Crystals;
+        // How often this room comes up, compared with the others.
+        public float Weight = 1f;
+        // The faint glow near the end of the hall leading here, hinting at what's coming.
+        public Color Hint = new Color(1f, 0.75f, 0.5f);
     }
 
     // Builds the cave in code, one section at a time, following the pitch:
@@ -54,9 +60,17 @@ namespace HollowGlow
         [Header("Chambers")]
         [SerializeField] private ChamberTemplate[] _chambers =
         {
-            new ChamberTemplate(),
-            new ChamberTemplate { Name = "Glow-worm Hall", Length = 34f, Size = new Vector2(6f, 9f), GlowWorms = 320 },
+            // Plain rooms turn up now and then, as breathers between the showpieces.
+            new ChamberTemplate { Weight = 0.5f },
+            new ChamberTemplate { Name = "Glow-worm Hall", Length = 34f, Size = new Vector2(6f, 9f), GlowWorms = 320,
+                Hint = new Color(0.3f, 1f, 0.85f) },
+            new ChamberTemplate { Name = "Crystal Grotto", Length = 32f, Size = new Vector2(7f, 8f), Crystals = 40,
+                Hint = new Color(0.7f, 0.4f, 1f) },
         };
+
+        [Header("Crystals and roots")]
+        [SerializeField] private Material _crystalMaterial;
+        [SerializeField] private Material _rootMaterial;
 
         [Header("Variety")]
         // Each chamber stretches its template's size and length by up to this share either way.
@@ -87,12 +101,15 @@ namespace HollowGlow
 
         [Header("Sunlight")]
         [SerializeField] private Color _sunColor = new Color(1f, 0.62f, 0.3f);
-        [SerializeField] private float _sunIntensity = 1400f;
+        [SerializeField] private float _sunIntensity = 3000f;
         [SerializeField] private float _sunHeight = 15f;
         // Degrees above the horizon: low for a late-afternoon slant, high enough to reach the floor.
         [SerializeField, Range(35, 90)] private float _sunElevation = 52f;
         [SerializeField] private Color _skyFillColor = new Color(0.55f, 0.72f, 1f);
-        [SerializeField] private float _skyFillIntensity = 220f;
+        [SerializeField] private float _skyFillIntensity = 900f;
+        // Soft light from all around while the player is in the sunlit main cave, as if the open sky were
+        // bouncing off every wall. It fades out a few metres into the first hall, back to the caves' darkness.
+        [SerializeField] private Color _daylightAmbient = new Color(0.34f, 0.33f, 0.36f);
 
         [Header("Rock")]
         [SerializeField] private RockSettings _rock = new RockSettings();
@@ -118,11 +135,17 @@ namespace HollowGlow
         private int _hallCount;
         private int _chamberCount;
         private int _lastTemplate = -1;
+        // The room the newest hall leads to, chosen when the hall is built so the hall can hint at it.
+        private int _nextTemplate;
 
         // Points along every hall, for working out how deep inside one the player is.
         private const int HallSamples = 24;
         private readonly List<Vector3[]> _hallPaths = new List<Vector3[]>();
         private float _roomFogDensity;
+        // Points along the main cave, for working out how close to the daylight the player is.
+        private Vector3[] _mainPath = new Vector3[0];
+        private Color _caveAmbient;
+        private bool _caveAmbientKnown;
 
         private static readonly int SunDirection = Shader.PropertyToID("_SunDirection");
         private Material _skyAsset;
@@ -131,11 +154,14 @@ namespace HollowGlow
         {
             _skyAsset = RenderSettings.skybox;
             _roomFogDensity = RenderSettings.fogDensity;
+            _caveAmbient = RenderSettings.ambientLight;
+            _caveAmbientKnown = true;
         }
 
         private void OnDestroy()
         {
             RenderSettings.fogDensity = _roomFogDensity;
+            if (_caveAmbientKnown) RenderSettings.ambientLight = _caveAmbient;
         }
 
         private void Start()
@@ -156,9 +182,25 @@ namespace HollowGlow
                 // Unity recompiling mid-play wipes private fields; fall back to whatever the fog is now.
                 if (_roomFogDensity <= 0) _roomFogDensity = RenderSettings.fogDensity;
                 float target = Mathf.Lerp(_roomFogDensity, _hallFogDensity, HallDepth(_player.transform.position));
-                RenderSettings.fogDensity = Mathf.Lerp(RenderSettings.fogDensity, target,
-                    1f - Mathf.Exp(-_fogResponse * Time.deltaTime));
+                float ease = 1f - Mathf.Exp(-_fogResponse * Time.deltaTime);
+                RenderSettings.fogDensity = Mathf.Lerp(RenderSettings.fogDensity, target, ease);
+
+                if (!_caveAmbientKnown)
+                {
+                    _caveAmbient = RenderSettings.ambientLight;
+                    _caveAmbientKnown = true;
+                }
+                Color ambient = Color.Lerp(_caveAmbient, _daylightAmbient, Daylight(_player.transform.position));
+                RenderSettings.ambientLight = Color.Lerp(RenderSettings.ambientLight, ambient, ease);
             }
+        }
+
+        // 1 anywhere in the main cave, fading to 0 between about 4 and 14 metres past its edge.
+        private float Daylight(Vector3 position)
+        {
+            float nearest = float.MaxValue;
+            foreach (Vector3 point in _mainPath) nearest = Mathf.Min(nearest, Vector3.Distance(position, point));
+            return 1f - Mathf.SmoothStep(0, 1, Mathf.InverseLerp(_mainSize.x * 0.5f + 4f, _mainSize.x * 0.5f + 14f, nearest));
         }
 
         // 0 out in a room, rising to 1 a few metres into a hall and falling back to 0 at its far end,
@@ -211,8 +253,12 @@ namespace HollowGlow
             main.EndSize = _hallSize;
             main.SkyOpening = _mainSkyOpening;
             main.GrassyFloor = true;
+            // Moss grows only where the sun reaches.
+            main.MossyWalls = true;
             RollCharacter(main);
             GameObject mainPiece = Spawn("Main Cave", main);
+            _mainPath = new Vector3[HallSamples];
+            for (int i = 0; i < HallSamples; i++) _mainPath[i] = main.FloorAt((float)i / (HallSamples - 1));
             if (_mainSkyOpening > 0) AddSunlight(mainPiece.transform, main);
             // Nothing grows where the player appears.
             DressRoom(mainPiece.transform, main, main.FloorAt(0.5f), _mainCaveGrass);
@@ -236,13 +282,56 @@ namespace HollowGlow
             _hallPiece = Spawn($"Hall {++_hallCount}", _hall);
             _hallTrigger = _hall.FloorAt(0.25f);
             _waitingAtHall = true;
+            _nextTemplate = PickTemplate(_lastTemplate);
+            DressHall(_hallPiece.transform, _hall, _chambers[_nextTemplate]);
 
             var path = new Vector3[HallSamples];
             for (int i = 0; i < HallSamples; i++) path[i] = _hall.FloorAt((float)i / (HallSamples - 1));
             _hallPaths.Add(path);
         }
 
-        // A random chamber type, never the same one twice in a row.
+        // Halls get a little character of their own: roots, a few glow-worms or crystals breaking through.
+        // A faint glow near the far end, in the colour of the room it leads to, hints at what's coming.
+        private void DressHall(Transform parent, CaveSection hall, ChamberTemplate next)
+        {
+            double roll = _rng.NextDouble();
+            if (roll < 0.3)
+                Roots.Build(parent, hall, _rng.Next(6, 16), _rock.FloorLevel, _rootMaterial, _rng);
+            else if (roll < 0.55)
+                GlowWorms.Build(parent, hall, _rng.Next(15, 35), _rock.FloorLevel, _glowWormMaterial, null, _glowWormLight, _rng,
+                    maxLength: 0.6f, roomEffects: false);
+            else if (roll < 0.75)
+                Crystals.Build(parent, hall, _rng.Next(2, 5), 0.7f, _rock.FloorLevel, _crystalMaterial, null, next.Hint, false, _rng);
+
+            var hint = new GameObject("Hint Light").AddComponent<Light>();
+            hint.transform.SetParent(parent, false);
+            hint.transform.position = hall.FloorAt(0.75f) + Vector3.up * 1.6f;
+            hint.type = LightType.Point;
+            hint.color = next.Hint;
+            hint.intensity = 1.2f;
+            hint.range = 4f;
+            hint.shadows = LightShadows.None;
+        }
+
+        // A random room type by weight, never the same one as the room just before.
+        private int PickTemplate(int avoid)
+        {
+            float total = 0;
+            for (int i = 0; i < _chambers.Length; i++)
+                if (i != avoid || _chambers.Length == 1) total += _chambers[i].Weight;
+            float roll = (float)_rng.NextDouble() * total;
+            int pick = 0;
+            for (int i = 0; i < _chambers.Length; i++)
+            {
+                if (i == avoid && _chambers.Length > 1) continue;
+                pick = i;
+                roll -= _chambers[i].Weight;
+                if (roll <= 0) break;
+            }
+            return pick;
+        }
+
+        // Builds the room the newest hall was already pointing to.
         private void AddChamber()
         {
             _waitingAtHall = false;
@@ -250,10 +339,8 @@ namespace HollowGlow
             _uvDistance = _hallUvStart;
             SetMesh(_hallPiece, _hall.BuildMesh(_rock, ref _uvDistance));
 
-            int pick = _rng.Next(_chambers.Length);
-            if (pick == _lastTemplate && _chambers.Length > 1) pick = (pick + 1 + _rng.Next(_chambers.Length - 1)) % _chambers.Length;
-            _lastTemplate = pick;
-            ChamberTemplate template = _chambers[pick];
+            _lastTemplate = _nextTemplate;
+            ChamberTemplate template = _chambers[_nextTemplate];
 
             CaveSection chamber = AddSection(4, template.Length * Vary(_lengthVariation), template.Turn, 0);
             chamber.StartSize = chamber.EndSize = _hallSize;
@@ -267,6 +354,9 @@ namespace HollowGlow
             if (template.GlowWorms > 0)
                 GlowWorms.Build(piece.transform, chamber, template.GlowWorms, _rock.FloorLevel, _glowWormMaterial, _glowMoteMaterial,
                     _glowWormLight, _rng);
+            if (template.Crystals > 0)
+                Crystals.Build(piece.transform, chamber, template.Crystals, 2.4f, _rock.FloorLevel, _crystalMaterial, _glowMoteMaterial,
+                    template.Hint, true, _rng);
             AddHall();
         }
 
@@ -299,9 +389,9 @@ namespace HollowGlow
             float distance = (ceiling + _sunHeight) / Mathf.Sin(_sunElevation * Mathf.Deg2Rad);
 
             AddSkyLight(parent, "Sunlight", floor + towardSun * distance, -towardSun,
-                _sunColor, _sunIntensity, 70f, distance * 1.6f);
+                _sunColor, _sunIntensity, 90f, distance * 1.6f);
             AddSkyLight(parent, "Skylight", floor + Vector3.up * (ceiling + _sunHeight), Vector3.down,
-                _skyFillColor, _skyFillIntensity, 120f, (ceiling + _sunHeight) * 1.6f);
+                _skyFillColor, _skyFillIntensity, 150f, (ceiling + _sunHeight) * 1.6f);
             SetSkySun(towardSun);
         }
 

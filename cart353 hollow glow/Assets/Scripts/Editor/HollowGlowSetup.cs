@@ -18,6 +18,8 @@ namespace HollowGlow.Editor
         private const string SkyPath = "Assets/Materials/Sky.mat";
         private const string GlowWormPath = "Assets/Materials/Glow Worm.mat";
         private const string GlowMotePath = "Assets/Materials/Glow Mote.mat";
+        private const string CrystalPath = "Assets/Materials/Crystal.mat";
+        private const string RootPath = "Assets/Materials/Root.mat";
         private const string SoftDotPath = "Assets/Materials/Soft Dot.png";
         private const string WaterPath = "Assets/Materials/Water.mat";
         private const string DropletPath = "Assets/Materials/Droplet.mat";
@@ -27,6 +29,8 @@ namespace HollowGlow.Editor
         private const string RockWallPath = "Assets/Textures/Rock Wall 02/rock_wall_02_";
         private const string MarblePath = "Assets/Textures/Marble Rock 03/marble_rock_03_";
         private const string SandRocksPath = "Assets/Textures/Coast Sand Rocks 02/coast_sand_rocks_02_";
+        private const string GroundMossPath = "Assets/Textures/Moss 001/Moss001_";
+        private const string WallMossPath = "Assets/Textures/Moss 002/Moss002_";
         private const string GrassColourPath = "Assets/Materials/Grass Colour.png";
         private const string PostPath = "Assets/Settings/Cave Glow.asset";
 
@@ -60,11 +64,12 @@ namespace HollowGlow.Editor
             if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
-            // Near-black ambient and fog, with the player's lantern as the only light. The sky is only
-            // seen through openings in the roof; flat ambient keeps it from brightening the rock.
+            // Almost no ambient light, so a room is only as bright as what glows in it: sunlight in the main
+            // cave, and crystals, glow-worms and motes deeper in. Plain rooms are dark. The sky is only seen
+            // through openings in the roof; flat ambient keeps it from brightening the rock.
             RenderSettings.skybox = SkyMaterial();
             RenderSettings.ambientMode = AmbientMode.Flat;
-            RenderSettings.ambientLight = new Color(0.05f, 0.07f, 0.07f);
+            RenderSettings.ambientLight = new Color(0.006f, 0.008f, 0.009f);
             RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.ExponentialSquared;
             RenderSettings.fogDensity = 0.035f;
@@ -84,6 +89,8 @@ namespace HollowGlow.Editor
             settings.FindProperty("_rockMaterial").objectReferenceValue = RockMaterial();
             settings.FindProperty("_glowWormMaterial").objectReferenceValue = GlowWormMaterial();
             settings.FindProperty("_glowMoteMaterial").objectReferenceValue = GlowMoteMaterial();
+            settings.FindProperty("_crystalMaterial").objectReferenceValue = CrystalMaterial();
+            settings.FindProperty("_rootMaterial").objectReferenceValue = RootMaterial();
             settings.FindProperty("_waterMaterial").objectReferenceValue = WaterMaterial();
             settings.FindProperty("_dropletMaterial").objectReferenceValue = DropletMaterial();
             settings.FindProperty("_grassMaterial").objectReferenceValue = GrassMaterial();
@@ -129,15 +136,6 @@ namespace HollowGlow.Editor
             camera.clearFlags = CameraClearFlags.Skybox;
             camera.GetUniversalAdditionalCameraData().renderPostProcessing = true;
             cameraObject.AddComponent<AudioListener>();
-
-            // Temporary warm lantern so the rock is readable until the glowing things arrive.
-            var lantern = new GameObject("Lantern").AddComponent<Light>();
-            lantern.transform.SetParent(cameraObject.transform, false);
-            lantern.transform.localPosition = new Vector3(0.25f, -0.2f, 0.2f);
-            lantern.type = LightType.Point;
-            lantern.color = new Color(1f, 0.82f, 0.6f);
-            lantern.intensity = 2.5f;
-            lantern.range = 14f;
 
             var settings = new SerializedObject(controller);
             settings.FindProperty("_cameraPivot").objectReferenceValue = pivot;
@@ -201,6 +199,43 @@ namespace HollowGlow.Editor
             Directory.CreateDirectory(Path.GetDirectoryName(GlowWormPath));
             material = new Material(shader);
             AssetDatabase.CreateAsset(material, GlowWormPath);
+            return material;
+        }
+
+        // Glowing crystals from the Hollow Glow crystal shader, reset to its defaults on every rebuild.
+        private static Material CrystalMaterial()
+        {
+            var shader = Shader.Find("Hollow Glow/Crystal");
+            var material = AssetDatabase.LoadAssetAtPath<Material>(CrystalPath);
+            if (material == null)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(CrystalPath));
+                material = new Material(shader);
+                AssetDatabase.CreateAsset(material, CrystalPath);
+                return material;
+            }
+            var defaults = new Material(shader);
+            material.shader = shader;
+            material.CopyPropertiesFromMaterial(defaults);
+            Object.DestroyImmediate(defaults);
+            EditorUtility.SetDirty(material);
+            return material;
+        }
+
+        // Dark, dry tree roots, drawn on both sides since the strands twist every which way.
+        private static Material RootMaterial()
+        {
+            var material = AssetDatabase.LoadAssetAtPath<Material>(RootPath);
+            if (material == null)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(RootPath));
+                material = new Material(Shader.Find("Universal Render Pipeline/Lit"));
+                AssetDatabase.CreateAsset(material, RootPath);
+            }
+            material.SetColor("_BaseColor", new Color(0.2f, 0.13f, 0.08f));
+            material.SetFloat("_Cull", (float)CullMode.Off);
+            MakeMatte(material);
+            EditorUtility.SetDirty(material);
             return material;
         }
 
@@ -448,9 +483,19 @@ namespace HollowGlow.Editor
             material.SetColor("_BaseColor", Color.white);
             material.SetTexture("_BumpMap", PackTexture($"{name}_normal.png", true));
             material.EnableKeyword("_NORMALMAP");
-            material.SetFloat("_Smoothness", 0.2f);
+            MakeMatte(material);
             EditorUtility.SetDirty(material);
             return material;
+        }
+
+        // No highlights and no sky reflections, so rock never shines, only takes light.
+        private static void MakeMatte(Material material)
+        {
+            material.SetFloat("_Smoothness", 0f);
+            material.SetFloat("_SpecularHighlights", 0f);
+            material.EnableKeyword("_SPECULARHIGHLIGHTS_OFF");
+            material.SetFloat("_EnvironmentReflections", 0f);
+            material.EnableKeyword("_ENVIRONMENTREFLECTIONS_OFF");
         }
 
         // The pack's textures are 4K; 2K is plenty at cave distances and keeps memory down.
@@ -501,11 +546,17 @@ namespace HollowGlow.Editor
             material.SetTexture("_GroundMap", RockTexture(SandRocksPath + "diff_4k.jpg", TextureImporterType.Default, true));
             material.SetTexture("_GroundNormal", RockTexture(SandRocksPath + "nor_gl_4k.exr", TextureImporterType.NormalMap, false));
             material.SetTexture("_GroundRoughness", RockTexture(SandRocksPath + "rough_4k.exr", TextureImporterType.Default, false));
+            material.SetTexture("_GroundMossMap", RockTexture(GroundMossPath + "Color.jpg", TextureImporterType.Default, true));
+            material.SetTexture("_GroundMossNormal", RockTexture(GroundMossPath + "NormalGL.jpg", TextureImporterType.NormalMap, false));
+            material.SetTexture("_GroundMossRoughness", RockTexture(GroundMossPath + "Roughness.jpg", TextureImporterType.Default, false));
+            material.SetTexture("_WallMossMap", RockTexture(WallMossPath + "Color.jpg", TextureImporterType.Default, true));
+            material.SetTexture("_WallMossNormal", RockTexture(WallMossPath + "NormalGL.jpg", TextureImporterType.NormalMap, false));
+            material.SetTexture("_WallMossRoughness", RockTexture(WallMossPath + "Roughness.jpg", TextureImporterType.Default, false));
             EditorUtility.SetDirty(material);
             return material;
         }
 
-        // One of the Poly Haven rock maps (all CC0), capped at 2K and with the right colour space:
+        // One of the Poly Haven or ambientCG maps (all CC0), capped at 2K and with the right colour space:
         // only colour maps are sRGB.
         private static Texture2D RockTexture(string path, TextureImporterType type, bool colour)
         {

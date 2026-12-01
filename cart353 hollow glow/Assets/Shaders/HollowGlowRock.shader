@@ -3,10 +3,11 @@
 // faces, so nothing stretches across the curved tube. The second rock comes through in big irregular
 // patches; where they meet, each texture's own light and dark detail decides which shows, so the second
 // rock seems to fill the first one's cracks instead of fading over it. It's tinted to the first rock's
-// average colour so the two read as one stone. A slow tint from 3D noise breaks up the tiling.
+// average colour so the two read as one stone. Rock is fully matte: no highlights, no reflections. A slow tint from 3D noise breaks up the tiling.
 // The mesh's vertex colour carries the rest: red is how open the rock is (low deep in cracks and pockets,
-// which get darkened) and green marks ground for the sand-and-rocks texture with patches of moss, where it
-// faces up. Lighting is URP's own, so the sun, spot lights, shadows and fog all work as on any lit material.
+// which get darkened), green marks ground, where it faces up: sand and rocks under big patches of Moss 001;
+// and blue is Moss 002 growing on the walls. Moss is kept fully matte. Lighting is URP's own, so the sun,
+// spot lights, shadows and fog all work as on any lit material.
 Shader "Hollow Glow/Rock"
 {
     Properties
@@ -26,10 +27,18 @@ Shader "Hollow Glow/Rock"
         _GroundScale ("Ground Scale", Float) = 0.35
         _Tint ("Tint", Color) = (1, 1, 1, 1)
         _TextureScale ("Texture Scale", Float) = 0.3
-        _NormalStrength ("Normal Strength", Range(0, 2)) = 1.2
+        _NormalStrength ("Normal Strength", Range(0, 3)) = 1.8
         _CrevicePower ("Crevice Darkness", Range(0, 1)) = 0.85
-        _MossColor ("Moss", Color) = (0.24, 0.38, 0.11, 1)
-        _MossAmount ("Moss Amount", Range(0, 1)) = 0.45
+        _GroundMossMap ("Ground Moss Colour", 2D) = "white" {}
+        _GroundMossNormal ("Ground Moss Normal", 2D) = "bump" {}
+        _GroundMossRoughness ("Ground Moss Roughness", 2D) = "white" {}
+        _GroundMossTint ("Ground Moss Tint", Color) = (0.62, 0.8, 0.45, 1)
+        _GroundMossScale ("Ground Moss Scale", Float) = 0.45
+        _MossAmount ("Ground Moss Cover", Range(0, 1)) = 0.65
+        _WallMossMap ("Wall Moss Colour", 2D) = "white" {}
+        _WallMossNormal ("Wall Moss Normal", 2D) = "bump" {}
+        _WallMossRoughness ("Wall Moss Roughness", 2D) = "white" {}
+        _WallMossScale ("Wall Moss Scale", Float) = 0.55
     }
 
     SubShader
@@ -48,21 +57,32 @@ Shader "Hollow Glow/Rock"
             #pragma multi_compile _ _ADDITIONAL_LIGHTS_VERTEX _ADDITIONAL_LIGHTS
             #pragma multi_compile_fragment _ _ADDITIONAL_LIGHT_SHADOWS
             #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
-            #pragma multi_compile _ _FORWARD_PLUS _CLUSTER_LIGHT_LOOP
+            #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
             #pragma multi_compile_fog
 
+            // Fully matte stone: URP's lighting skips highlights and sky reflections when these are set.
+            #define _SPECULARHIGHLIGHTS_OFF
+            #define _ENVIRONMENTREFLECTIONS_OFF
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 
-            TEXTURE2D(_BaseMap);         SAMPLER(sampler_BaseMap);
-            TEXTURE2D(_NormalMap);       SAMPLER(sampler_NormalMap);
-            TEXTURE2D(_RoughnessMap);    SAMPLER(sampler_RoughnessMap);
-            TEXTURE2D(_SecondMap);       SAMPLER(sampler_SecondMap);
-            TEXTURE2D(_SecondNormal);    SAMPLER(sampler_SecondNormal);
-            TEXTURE2D(_SecondRoughness); SAMPLER(sampler_SecondRoughness);
-            TEXTURE2D(_GroundMap);       SAMPLER(sampler_GroundMap);
-            TEXTURE2D(_GroundNormal);    SAMPLER(sampler_GroundNormal);
-            TEXTURE2D(_GroundRoughness); SAMPLER(sampler_GroundRoughness);
+            // One shared sampler for every map: DirectX allows only 16 per shader and URP's lighting uses some.
+            SAMPLER(sampler_linear_repeat);
+            TEXTURE2D(_BaseMap);
+            TEXTURE2D(_NormalMap);
+            TEXTURE2D(_RoughnessMap);
+            TEXTURE2D(_SecondMap);
+            TEXTURE2D(_SecondNormal);
+            TEXTURE2D(_SecondRoughness);
+            TEXTURE2D(_GroundMap);
+            TEXTURE2D(_GroundNormal);
+            TEXTURE2D(_GroundRoughness);
+            TEXTURE2D(_GroundMossMap);
+            TEXTURE2D(_GroundMossNormal);
+            TEXTURE2D(_GroundMossRoughness);
+            TEXTURE2D(_WallMossMap);
+            TEXTURE2D(_WallMossNormal);
+            TEXTURE2D(_WallMossRoughness);
 
             CBUFFER_START(UnityPerMaterial)
                 float4 _BaseMap_ST;
@@ -74,8 +94,10 @@ Shader "Hollow Glow/Rock"
                 float _TextureScale;
                 float _NormalStrength;
                 float _CrevicePower;
-                float4 _MossColor;
+                float4 _GroundMossTint;
+                float _GroundMossScale;
                 float _MossAmount;
+                float _WallMossScale;
             CBUFFER_END
 
             struct Attributes
@@ -193,8 +215,8 @@ Shader "Hollow Glow/Rock"
                 float3 normal = normalize(input.normalWS);
                 Triplanar rock = MakeTriplanar(input.positionWS, normal, _TextureScale);
 
-                half3 albedoA = SampleTriplanar(TEXTURE2D_ARGS(_BaseMap, sampler_BaseMap), rock).rgb;
-                half3 albedoB = SampleTriplanar(TEXTURE2D_ARGS(_SecondMap, sampler_SecondMap), rock).rgb * _SecondTint.rgb;
+                half3 albedoA = SampleTriplanar(TEXTURE2D_ARGS(_BaseMap, sampler_linear_repeat), rock).rgb;
+                half3 albedoB = SampleTriplanar(TEXTURE2D_ARGS(_SecondMap, sampler_linear_repeat), rock).rgb * _SecondTint.rgb;
 
                 // Where the second rock shows: broad noise patches, then a height blend so the edge follows
                 // the brighter, raised detail of whichever texture stands proud at that spot.
@@ -209,30 +231,59 @@ Shader "Hollow Glow/Rock"
 
                 half3 albedo = lerp(albedoA, albedoB, second);
                 float3 rockNormal = normalize(lerp(
-                    SampleTriplanarNormal(TEXTURE2D_ARGS(_NormalMap, sampler_NormalMap), rock),
-                    SampleTriplanarNormal(TEXTURE2D_ARGS(_SecondNormal, sampler_SecondNormal), rock), second));
+                    SampleTriplanarNormal(TEXTURE2D_ARGS(_NormalMap, sampler_linear_repeat), rock),
+                    SampleTriplanarNormal(TEXTURE2D_ARGS(_SecondNormal, sampler_linear_repeat), rock), second));
                 half roughness = lerp(
-                    SampleTriplanar(TEXTURE2D_ARGS(_RoughnessMap, sampler_RoughnessMap), rock).r,
-                    SampleTriplanar(TEXTURE2D_ARGS(_SecondRoughness, sampler_SecondRoughness), rock).r, second);
+                    SampleTriplanar(TEXTURE2D_ARGS(_RoughnessMap, sampler_linear_repeat), rock).r,
+                    SampleTriplanar(TEXTURE2D_ARGS(_SecondRoughness, sampler_linear_repeat), rock).r, second);
 
                 // A slow tint over metres, so the repeating textures don't line up into a pattern.
                 albedo *= _Tint.rgb * lerp(0.8, 1.12, Fbm(input.positionWS * 0.18));
 
-                // Ground: sand and pebbles seen from above, with patches of moss, only where it faces up.
+                // Ground: sand and pebbles seen from above, mostly carpeted with moss, only where it faces up.
                 float ground = saturate(input.color.g) * smoothstep(0.35, 0.75, normal.y);
                 if (ground > 0.001)
                 {
                     float2 uv = input.positionWS.xz * _GroundScale;
-                    half3 groundAlbedo = SAMPLE_TEXTURE2D(_GroundMap, sampler_GroundMap, uv).rgb;
-                    float moss = smoothstep(0.45, 0.7, Fbm(input.positionWS * 0.6 + 7.0)) * _MossAmount;
-                    groundAlbedo = lerp(groundAlbedo, _MossColor.rgb * (0.7 + 0.6 * Luminance3(groundAlbedo)), moss);
-                    half3 tangentNormal = UnpackNormalScale(SAMPLE_TEXTURE2D(_GroundNormal, sampler_GroundNormal, uv), _NormalStrength);
+                    half3 sandAlbedo = SAMPLE_TEXTURE2D(_GroundMap, sampler_linear_repeat, uv).rgb;
+                    half3 sandNormal = UnpackNormalScale(SAMPLE_TEXTURE2D(_GroundNormal, sampler_linear_repeat, uv), _NormalStrength);
+                    half sandRoughness = SAMPLE_TEXTURE2D(_GroundRoughness, sampler_linear_repeat, uv).r;
+
+                    float2 mossUV = input.positionWS.xz * _GroundMossScale;
+                    half3 mossAlbedo = SAMPLE_TEXTURE2D(_GroundMossMap, sampler_linear_repeat, mossUV).rgb * _GroundMossTint.rgb;
+                    half3 mossNormal = UnpackNormalScale(SAMPLE_TEXTURE2D(_GroundMossNormal, sampler_linear_repeat, mossUV), _NormalStrength);
+                    half mossRoughness = SAMPLE_TEXTURE2D(_GroundMossRoughness, sampler_linear_repeat, mossUV).r;
+
+                    // Big patches of moss, their edges decided by which texture stands proud, so tufts spill over stones.
+                    float patches = smoothstep(0.62 - _MossAmount * 0.5, 0.72 - _MossAmount * 0.5, Fbm(input.positionWS * 0.35 + 7.0));
+                    float mossHeight = Luminance3(mossAlbedo) * 1.5 + patches;
+                    float sandHeight = Luminance3(sandAlbedo) + (1.0 - patches);
+                    float moss = saturate((mossHeight - sandHeight) * 4.0 + 0.5);
+
+                    half3 groundAlbedo = lerp(sandAlbedo, mossAlbedo, moss);
+                    half3 tangentNormal = normalize(lerp(sandNormal, mossNormal, moss));
                     float3 groundNormal = normalize(float3(tangentNormal.x + normal.x, abs(tangentNormal.z) * normal.y, tangentNormal.y + normal.z));
-                    half groundRoughness = lerp(SAMPLE_TEXTURE2D(_GroundRoughness, sampler_GroundRoughness, uv).r, 0.95, moss);
+                    // Moss is soft and never shiny, whatever its roughness map says.
+                    half groundRoughness = lerp(sandRoughness, max(mossRoughness, 0.92), moss);
 
                     albedo = lerp(albedo, groundAlbedo, ground);
                     rockNormal = normalize(lerp(rockNormal, groundNormal, ground));
                     roughness = lerp(roughness, groundRoughness, ground);
+                }
+
+                // Wall moss: Moss 002 wherever the mesh says moss grows. Its outline follows the texture's own tufts
+                // instead of a smooth stain. Soft and matte, like the ground moss.
+                float mossAmount = saturate(input.color.b);
+                if (mossAmount > 0.01)
+                {
+                    Triplanar mossProjection = MakeTriplanar(input.positionWS, normal, _WallMossScale);
+                    half3 wallMoss = SampleTriplanar(TEXTURE2D_ARGS(_WallMossMap, sampler_linear_repeat), mossProjection).rgb;
+                    float tufts = Luminance3(wallMoss);
+                    float moss = smoothstep(0.3, 0.55, mossAmount + (tufts - 0.25) * 0.9);
+                    albedo = lerp(albedo, wallMoss, moss);
+                    rockNormal = normalize(lerp(rockNormal,
+                        SampleTriplanarNormal(TEXTURE2D_ARGS(_WallMossNormal, sampler_linear_repeat), mossProjection), moss));
+                    roughness = lerp(roughness, max(SampleTriplanar(TEXTURE2D_ARGS(_WallMossRoughness, sampler_linear_repeat), mossProjection).r, 0.92), moss);
                 }
 
                 // Deep in a crack or pocket the rock is darker and gets less bounced light.

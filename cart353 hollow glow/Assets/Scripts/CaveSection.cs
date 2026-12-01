@@ -9,8 +9,13 @@ namespace HollowGlow
     public class RockSettings
     {
         public float NoiseScale = 0.35f;
-        [Range(0, 0.6f)] public float WallRoughness = 0.3f;
+        [Range(0, 0.6f)] public float WallRoughness = 0.38f;
         [Range(0, 0.2f)] public float FloorRoughness = 0.04f;
+        // How far the floor rises and dips in mounds and hollows, in metres. The same everywhere, so floors
+        // still meet seamlessly where sections join.
+        public float FloorBump = 0.35f;
+        // Metre-sized lumps over the walls and roof, on top of the big bulges, in metres.
+        public float WallDetail = 0.18f;
         [Range(0, 0.9f)] public float FloorLevel = 0.55f;
         // Distance from the centre over which the fine bumps apply; beyond it the rock bulges broadly.
         public float BumpReach = 2.5f;
@@ -41,6 +46,8 @@ namespace HollowGlow
         public float AlcoveDepth;
         // Sand-and-rocks ground with moss across the floor, fading out up the walls and toward both ends.
         public bool GrassyFloor;
+        // Moss on the walls. It needs light, so only sunlit rooms grow it.
+        public bool MossyWalls;
 
         private int Segments => Points.Count - 1;
 
@@ -85,7 +92,8 @@ namespace HollowGlow
             var vertices = new Vector3[rings * ringVerts];
             var uvs = new Vector2[vertices.Length];
             // Red is how open the rock is: 1 on plain rock, falling toward 0 deep in a crack, a pocket
-            // or a hollow. Green is how much of the floor is sand-and-rocks ground. The rock shader reads both.
+            // or a hollow. Green is how much of the floor is sand-and-rocks ground. Blue is moss on the walls.
+            // The rock shader reads all three.
             var colors = new Color[vertices.Length];
             var cut = new float[vertices.Length]; // above 0 means the vertex is past the roof opening's edge
 
@@ -122,6 +130,7 @@ namespace HollowGlow
                     float roughness = isFloor ? rock.FloorRoughness : rock.WallRoughness * roughnessScale;
                     float reach = offset.magnitude;
                     float bump = 2f * roughness * (n * Mathf.Min(reach, rock.BumpReach) + broad * Mathf.Max(reach - rock.BumpReach, 0));
+                    if (!isFloor) bump += Lumps(centre + offset, 2.2f, 41f, rock) * rock.WallDetail * roughnessScale;
                     float crack = 0, pocket = 0;
                     if (!isFloor && character > 0)
                     {
@@ -133,16 +142,22 @@ namespace HollowGlow
                     float cavity = crack * Mathf.Clamp01(CreviceDepth / 0.8f) + pocket * Mathf.Clamp01(AlcoveDepth / 1.5f) * 0.45f
                         + Mathf.Max(-n, 0) * 0.5f;
 
-                    // Flatten everything below the floor line so the bottom is walkable.
+                    // Everything below the floor line is pressed up onto it so the bottom is walkable, but the
+                    // line itself rolls in mounds and hollows with smaller rubble-sized lumps on top.
                     float height = Vector3.Dot(point - centre, up);
-                    float floorHeight = -rock.FloorLevel * size.y * (1f + n * 2f * rock.FloorRoughness);
+                    float floorBump = (Lumps(centre + offset, 0.55f, 0f, rock) + Lumps(centre + offset, 1.7f, 17f, rock) * 0.35f) * rock.FloorBump;
+                    float floorHeight = -rock.FloorLevel * size.y + floorBump;
                     if (height < floorHeight) point += up * (floorHeight - height);
 
                     int index = r * ringVerts + v;
                     vertices[index] = point;
                     uvs[index] = new Vector2((float)v / ringVerts * 6f, uvDistance / 4f);
                     float grass = GrassyFloor ? character * Mathf.SmoothStep(1, 0, Mathf.InverseLerp(-rock.FloorLevel - 0.05f, -rock.FloorLevel + 0.25f, sin)) : 0f;
-                    colors[index] = new Color(1f - Mathf.Clamp01(cavity), grass, 1f, 1f);
+                    // Moss in patches, thickest where the walls meet the floor, and never right at a join.
+                    float wallBase = 1f - Mathf.Clamp01(Mathf.Abs(sin + rock.FloorLevel - 0.2f) / 0.45f);
+                    float patches = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(0.56f, 0.64f, Noise((centre + offset) * 0.6f + Vector3.one * 90f, rock)));
+                    float moss = MossyWalls ? patches * (0.15f + 0.85f * wallBase) * character : 0f;
+                    colors[index] = new Color(1f - Mathf.Clamp01(cavity), grass, moss, 1f);
                     // Slow noise on the cut line gives the roof opening a ragged edge.
                     cut[index] = openness > 0 ? sin + broad * 0.8f - (1f - SkyOpening * openness) : -1f;
                 }
@@ -201,6 +216,13 @@ namespace HollowGlow
             Vector3 p0 = Point(i - 1), p1 = Point(i), p2 = Point(i + 1), p3 = Point(i + 2);
             return 0.5f * ((p2 - p0) + 2f * (2f * p0 - 5f * p1 + 4f * p2 - p3) * t
                 + 3f * (3f * p1 - p0 - 3f * p2 + p3) * t * t);
+        }
+
+        // Smooth noise stretched to roughly -1 to 1 (this noise bunches up around the middle on its own),
+        // at a given frequency and offset so different layers don't line up.
+        private static float Lumps(Vector3 p, float frequency, float offset, RockSettings rock)
+        {
+            return Mathf.Clamp((Noise(p * frequency + Vector3.one * offset, rock) - 0.5f) * 5f, -1f, 1f);
         }
 
         // Sharp, mostly vertical cracks: noise stretched tall, folded so only a thin line along its

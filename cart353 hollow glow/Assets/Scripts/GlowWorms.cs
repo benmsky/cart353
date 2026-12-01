@@ -15,8 +15,10 @@ namespace HollowGlow
         private const float ThreadGlow = 0.18f;
         private const float DropletGlow = 0.55f;
 
+        // Full rooms get the lights and motes too; a hall gets just a small patch of shorter worms.
         public static GameObject Build(Transform parent, CaveSection chamber, int count, float floorLevel,
-            Material material, Material moteMaterial, Color lightColor, System.Random rng)
+            Material material, Material moteMaterial, Color lightColor, System.Random rng,
+            float maxLength = 1.8f, bool roomEffects = true)
         {
             Physics.SyncTransforms();
             var strands = new Strands();
@@ -42,17 +44,9 @@ namespace HollowGlow
                     t = Lerp(0.2f, 0.8f, rng.NextDouble());
                     across = Lerp(-0.65f, 0.65f, rng.NextDouble());
                 }
-                t = Mathf.Clamp(t, 0.18f, 0.82f);
-
-                // Probe straight up from below that spot to find the roof.
-                Vector3 floor = chamber.FloorAt(t);
-                Vector3 ahead = chamber.FloorAt(t + 0.01f) - chamber.FloorAt(t - 0.01f);
-                Vector3 right = Vector3.Cross(Vector3.up, ahead).normalized;
-                Vector3 start = floor + Vector3.up * 2f + right * Mathf.Clamp(across, -0.7f, 0.7f) * chamber.SizeAt(t).x;
-                float reach = chamber.CeilingAt(t, floorLevel) * 2f;
-                if (!Physics.Raycast(start, Vector3.up, out RaycastHit hit, reach)) continue;
-
-                strands.AddWorm(hit.point, Lerp(0.3f, 1.8f, Mathf.Pow((float)rng.NextDouble(), 1.5f)), (float)rng.NextDouble(), rng);
+                if (!FindRoof(chamber, Mathf.Clamp(t, 0.18f, 0.82f), across, floorLevel, out Vector3 roof)) continue;
+                float length = Lerp(0.3f, maxLength, Mathf.Pow((float)rng.NextDouble(), 1.5f));
+                strands.AddWorm(roof, length, (float)rng.NextDouble(), rng);
             }
 
             var worms = new GameObject("Glow Worms");
@@ -62,29 +56,57 @@ namespace HollowGlow
             meshRenderer.sharedMaterial = material;
             meshRenderer.shadowCastingMode = ShadowCastingMode.Off;
 
-            // Bloom makes the worms look like they glow, but can't light the rock around them, so a few
-            // soft lights wash the walls in a hint of their colour. They cast no shadows, so their reach
-            // is kept inside the hall, or the teal shines through the rock and floods the rooms beside it.
+            // Bloom makes the worms look like they glow, but can't light the rock around them, so each
+            // cluster gets a light just below it that bathes the ceiling and walls nearby in its glow.
+            foreach (CeilingSpot centre in centres)
+                if (FindRoof(chamber, centre.Along, centre.Across, floorLevel, out Vector3 roof))
+                    AddGlow(worms.transform, "Cluster Light", roof + Vector3.down * 1.2f, lightColor,
+                        roomEffects ? 7f : 3.5f, roomEffects ? 8f : 4.5f);
+            if (!roomEffects) return worms;
+
+            // And a softer wash through the whole room. None of these cast shadows, so their reach is kept
+            // inside the room, or the teal would shine through the rock and flood the rooms beside it.
             for (int i = 0; i < 3; i++)
             {
                 float t = 0.3f + i * 0.2f;
                 float ceiling = chamber.CeilingAt(t, floorLevel);
-                var light = new GameObject("Worm Light").AddComponent<Light>();
-                light.transform.SetParent(worms.transform, false);
-                light.transform.position = chamber.FloorAt(t) + Vector3.up * ceiling * 0.5f;
-                light.type = LightType.Point;
-                light.color = Color.Lerp(Color.white, lightColor, 0.55f);
-                light.intensity = 4f;
-                light.range = Mathf.Max(chamber.SizeAt(t).x, ceiling * 0.5f) * 1.1f;
-                light.shadows = LightShadows.None;
+                AddGlow(worms.transform, "Worm Light", chamber.FloorAt(t) + Vector3.up * ceiling * 0.5f,
+                    Color.Lerp(Color.white, lightColor, 0.55f), 4f, Mathf.Max(chamber.SizeAt(t).x, ceiling * 0.5f) * 1.1f);
             }
 
             if (moteMaterial != null) AddMotes(worms.transform, chamber, floorLevel, moteMaterial, lightColor);
             return worms;
         }
 
-        // Soft specks drifting slowly up and wandering through the air, fading in and out.
-        private static void AddMotes(Transform parent, CaveSection chamber, float floorLevel, Material material, Color colour)
+        // A shadowless point light, for glowing things to light what's around them.
+        public static Light AddGlow(Transform parent, string name, Vector3 position, Color colour, float intensity, float range)
+        {
+            var light = new GameObject(name).AddComponent<Light>();
+            light.transform.SetParent(parent, false);
+            light.transform.position = position;
+            light.type = LightType.Point;
+            light.color = colour;
+            light.intensity = intensity;
+            light.range = range;
+            light.shadows = LightShadows.None;
+            return light;
+        }
+
+        // The roof straight above a spot given as how far along the room and how far across.
+        private static bool FindRoof(CaveSection chamber, float t, float across, float floorLevel, out Vector3 roof)
+        {
+            Vector3 floor = chamber.FloorAt(t);
+            Vector3 ahead = chamber.FloorAt(t + 0.01f) - chamber.FloorAt(t - 0.01f);
+            Vector3 right = Vector3.Cross(Vector3.up, ahead).normalized;
+            Vector3 start = floor + Vector3.up * 2f + right * Mathf.Clamp(across, -0.7f, 0.7f) * chamber.SizeAt(t).x;
+            bool hit = Physics.Raycast(start, Vector3.up, out RaycastHit ceiling, chamber.CeilingAt(t, floorLevel) * 2f);
+            roof = ceiling.point;
+            return hit;
+        }
+
+        // Soft specks drifting slowly up and wandering through the air, fading in and out. A few of them
+        // carry a tiny light, so little pools of glow drift across the rock as they pass.
+        public static void AddMotes(Transform parent, CaveSection chamber, float floorLevel, Material material, Color colour)
         {
             Vector3 middle = chamber.FloorAt(0.5f);
             Vector3 ahead = chamber.FloorAt(0.8f) - chamber.FloorAt(0.2f);
@@ -136,6 +158,19 @@ namespace HollowGlow
                 new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
                 new[] { new GradientAlphaKey(0f, 0f), new GradientAlphaKey(1f, 0.25f), new GradientAlphaKey(1f, 0.7f), new GradientAlphaKey(0f, 1f) });
             fade.color = gradient;
+
+            // The template the lights module copies for each lit mote; switched off itself so it doesn't
+            // shine from where it sits.
+            Light template = AddGlow(motes.transform, "Mote Light", motes.transform.position, colour, 1.6f, 2.8f);
+            template.enabled = false;
+            ParticleSystem.LightsModule lights = particles.lights;
+            lights.enabled = true;
+            lights.light = template;
+            lights.ratio = 0.12f;
+            lights.maxLights = 10;
+            lights.useParticleColor = true;
+            lights.alphaAffectsIntensity = true;
+            lights.sizeAffectsRange = false;
 
             var particleRenderer = motes.GetComponent<ParticleSystemRenderer>();
             particleRenderer.sharedMaterial = material;

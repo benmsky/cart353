@@ -31,6 +31,18 @@ Material:
         m_Texture: {fileID: 2800000, guid: 4526c3bb9cce1034c88e3a7371e31ca5, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
+    - _GroundMossMap:
+        m_Texture: {fileID: 2800000, guid: d3de9be69b6fd764dacb3f26bf4eafe7, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _GroundMossNormal:
+        m_Texture: {fileID: 2800000, guid: 146f734ad034c664b90b8bff2bf968ab, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _GroundMossRoughness:
+        m_Texture: {fileID: 2800000, guid: dfd7521a93c976342b4105055e164318, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
     - _GroundNormal:
         m_Texture: {fileID: 2800000, guid: ef3d7f4a41fba824980e8db5be229235, type: 3}
         m_Scale: {x: 1, y: 1}
@@ -59,17 +71,31 @@ Material:
         m_Texture: {fileID: 2800000, guid: d27f3ad45458ba14db5796ef598de2d3, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
+    - _WallMossMap:
+        m_Texture: {fileID: 2800000, guid: 5e3993ea47edeb743830958d94a05f56, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _WallMossNormal:
+        m_Texture: {fileID: 2800000, guid: d416797886dc75d44b7d8451196bb8ff, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _WallMossRoughness:
+        m_Texture: {fileID: 2800000, guid: 627077d4a3fd4c44d97479eb6f48920d, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
     - _BlendScale: 0.07
     - _CrevicePower: 0.85
+    - _GroundMossScale: 0.45
     - _GroundScale: 0.35
-    - _MossAmount: 0.45
-    - _NormalStrength: 1.2
+    - _MossAmount: 0.65
+    - _NormalStrength: 1.8
     - _SecondCover: 0.45
     - _TextureScale: 0.3
+    - _WallMossScale: 0.55
     m_Colors:
-    - _MossColor: {r: 0.23999995, g: 0.37999994, b: 0.10999996, a: 1}
+    - _GroundMossTint: {r: 0.62, g: 0.8, b: 0.45, a: 1}
     - _SecondTint: {r: 0.88, g: 0.92, b: 0.86, a: 1}
     - _Tint: {r: 1, g: 1, b: 1, a: 1}
   m_BuildTextureStacks: []

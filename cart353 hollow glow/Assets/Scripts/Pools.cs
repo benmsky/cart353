@@ -87,7 +87,7 @@ namespace HollowGlow
                 rim = Mathf.Min(rim, height);
                 highest = Mathf.Max(highest, height);
             }
-            return highest - rim < 0.5f;
+            return highest - rim < 0.9f;
         }
 
         // Pushes the floor down into a lopsided basin: it drops away steeply just inside the rim, then
