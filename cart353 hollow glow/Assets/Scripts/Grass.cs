@@ -4,12 +4,11 @@ using UnityEngine.Rendering;
 
 namespace HollowGlow
 {
-    // Grass growing on a sunlit floor: thousands of thin, curved blades merged into one mesh. It grows
-    // thickest in the middle of the room, where the sun lands, and thins toward the walls. Blades only
-    // take root on open floor: never in a pool, on a rock formation or up a wall.
+    // grass on sunlit floor, thousands of blades in one mesh
+    // thickest in the middle, never in pools, on rocks or walls
     public static class Grass
     {
-        private const int Levels = 3; // pairs of points up each blade, before the tip
+        private const int Levels = 3; // point pairs per blade before the tip
 
         public static GameObject Build(Transform parent, CaveSection room, int blades, Material material,
             List<PoolLife.Surface> pools, System.Random rng)
@@ -23,8 +22,7 @@ namespace HollowGlow
 
             for (int i = 0; i < blades; i++)
             {
-                // Two random numbers averaged lean toward the middle, so the grass thins out toward the
-                // ends and the walls.
+                // average two randoms so it bunches toward the middle
                 float t = Mathf.Lerp(0.15f, 0.85f, Average(rng));
                 float across = (Average(rng) * 2f - 1f) * 0.85f;
                 Vector3 path = room.FloorAt(t);
@@ -53,9 +51,8 @@ namespace HollowGlow
             return grass;
         }
 
-        // A tapering strip that curves over as it rises, closed to a point at the tip. Every point's
-        // normal faces up, so a whole patch shades softly together like a lawn instead of flickering
-        // blade by blade. UV v runs from root to tip, for the colour fade in the grass texture.
+        // curving strip to a point. normals all up so it shades like a lawn
+        // uv v goes root to tip for the colour
         private static void AddBlade(List<Vector3> vertices, List<Vector3> normals, List<Vector2> uvs,
             List<int> triangles, Vector3 root, System.Random rng)
         {

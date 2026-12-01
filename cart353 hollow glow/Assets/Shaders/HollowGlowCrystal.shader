@@ -1,8 +1,5 @@
-// Glowing crystals: faceted and mostly self-lit. Each face glows from a deep colour at the base to a bright
-// tip, the edges catch a pale rim where they turn away from you (fresnel), and every crystal now and then
-// flashes a quick sparkle. Lights in the room add a little shading on top so the facets read.
-// Each vertex carries its crystal's details in its UVs: uv0.x runs 0 at the base to 1 at the tip, uv1.x is
-// the crystal's own phase, so they glimmer out of step.
+// crystals: mostly self lit, dark base to bright tip, fresnel rim, random sparkle
+// room lights shade the faces a bit. uv0.x = base to tip, uv1.x = phase
 Shader "Hollow Glow/Crystal"
 {
     Properties
@@ -76,20 +73,20 @@ Shader "Hollow Glow/Crystal"
                 float3 view = GetWorldSpaceNormalizeViewDir(input.positionWS);
                 float time = _Time.y;
 
-                // Deep at the base, glowing toward the tip.
+                // dark at the base, bright at the tip
                 float3 color = lerp(_DeepColor.rgb, _GlowColor.rgb, pow(saturate(input.along), 1.6)) * _Intensity;
 
-                // Edges turned away from the eye catch a pale rim.
+                // rim on edges facing away
                 float rim = pow(1.0 - saturate(dot(normal, view)), 3.0);
                 color += _RimColor.rgb * rim * 1.5;
 
-                // A slow breath, plus a rare quick flash, each crystal on its own timing.
+                // slow breathing + rare flash
                 float breath = 0.8 + 0.2 * sin(time * 0.8 + input.phase * 6.2831);
                 float flash = pow(saturate(sin(time * _SparkleSpeed * (0.7 + input.phase) + input.phase * 40.0)), 40.0);
                 color *= breath;
                 color += _RimColor.rgb * flash * 3.0 * input.along;
 
-                // Room lights shade the facets a little, so each face reads as a flat cut.
+                // room lights shade the facets a bit
                 uint lightCount = GetAdditionalLightsCount();
                 float3 lit = 0;
                 #if USE_FORWARD_PLUS || USE_CLUSTER_LIGHT_LOOP
@@ -115,7 +112,7 @@ Shader "Hollow Glow/Crystal"
             ENDHLSL
         }
 
-        // Crystals block light like rock, using URP's own shadow and depth passes.
+        // shadows/depth from URP's passes
         UsePass "Universal Render Pipeline/Lit/ShadowCaster"
         UsePass "Universal Render Pipeline/Lit/DepthOnly"
     }

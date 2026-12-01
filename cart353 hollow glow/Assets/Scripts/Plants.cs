@@ -4,15 +4,13 @@ using UnityEngine.Rendering;
 
 namespace HollowGlow
 {
-    // Plant life for a sunlit room: ferns bunched toward the walls, their fronds arching up and drooping
-    // with ragged leaflet edges, and little patches of wildflowers through the grass. Ferns and stems share
-    // the grass material (dark at the root, bright at the tip); petals take their colour from a small
-    // palette texture, so every flower in the room is one mesh in one material.
+    // ferns by the walls + little wildflower patches
+    // ferns use the grass material, petals use the palette
     public static class Plants
     {
         private const int FrondSegments = 10;
         private const int Petals = 5;
-        private const int PaletteColours = 5; // four petal colours, then the flower centre
+        private const int PaletteColours = 5; // 4 petal colours + centre
 
         public static void Build(Transform parent, CaveSection room, int ferns, int flowerPatches, float floorLevel,
             Material leafMaterial, Material petalMaterial, List<PoolLife.Surface> pools, System.Random rng)
@@ -24,7 +22,7 @@ namespace HollowGlow
 
             for (int i = 0; i < ferns; i++)
             {
-                // Mostly toward the walls, where ferns would tuck themselves out of the way.
+                // mostly by the walls
                 float side = rng.NextDouble() < 0.5 ? -1 : 1;
                 if (!FindGround(room, Lerp(0.2f, 0.8f, rng.NextDouble()), side * Lerp(0.45f, 0.8f, rng.NextDouble()), rock, pools, out Vector3 root))
                     continue;
@@ -59,8 +57,7 @@ namespace HollowGlow
             meshRenderer.shadowCastingMode = ShadowCastingMode.Off;
         }
 
-        // Open floor at a spot given as how far along the room and how far across: the room's own rock,
-        // fairly flat, and out of the water.
+        // flat floor spot on the room's rock, not in water
         private static bool FindGround(CaveSection room, float t, float across, Collider rock, List<PoolLife.Surface> pools, out Vector3 root)
         {
             Vector3 path = room.FloorAt(t);
@@ -78,8 +75,7 @@ namespace HollowGlow
             return true;
         }
 
-        // A ring of fronds that rise steeply from the root and arch over, each a strip that swells and
-        // tapers with every other segment pinched in, so the edges read as leaflets.
+        // fern: ring of arching fronds, every other segment pinched for leaflets
         private static void AddFern(MeshBuilder leaves, Vector3 root, float size, System.Random rng)
         {
             int fronds = rng.Next(6, 11);
@@ -111,7 +107,7 @@ namespace HollowGlow
             }
         }
 
-        // A thin stem leaning a little, topped with a ring of petals tipped slightly up around a small centre.
+        // flower: thin stem + ring of petals
         private static void AddFlower(MeshBuilder leaves, MeshBuilder petals, Vector3 root, int colour, System.Random rng)
         {
             float height = Lerp(0.2f, 0.5f, rng.NextDouble());
@@ -145,7 +141,7 @@ namespace HollowGlow
                 petals.Triangle(first, first + 1, first + 2);
                 petals.Triangle(first, first + 2, first + 3);
             }
-            // The centre: a little raised point in the middle of the petals.
+            // centre bump
             int middle = petals.Count;
             petals.Add(head + Vector3.up * petal * 0.25f, centreUV);
             for (int p = 0; p < Petals; p++)
@@ -157,8 +153,7 @@ namespace HollowGlow
                 petals.Triangle(middle, middle + 1 + (p + 1) % Petals, middle + 1 + p);
         }
 
-        // Points, UVs and triangles for one merged mesh. Every point faces up, so a patch shades softly
-        // together; the materials draw both sides, so winding doesn't matter.
+        // mesh builder, normals all up, two sided so winding doesn't matter
         private class MeshBuilder
         {
             private readonly List<Vector3> _vertices = new List<Vector3>();

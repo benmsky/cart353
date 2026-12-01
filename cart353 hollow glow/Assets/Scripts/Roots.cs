@@ -4,8 +4,7 @@ using UnityEngine.Rendering;
 
 namespace HollowGlow
 {
-    // Tree roots that have pushed down through a hall's roof: thin, tapering strands that kink and wander
-    // as they hang, some splitting off a shorter side root. Merged into one mesh.
+    // roots hanging through the hall roof, tapering and wandering, some split. one mesh
     public static class Roots
     {
         private const int Sides = 4;
@@ -33,7 +32,7 @@ namespace HollowGlow
                 float thickness = Lerp(0.02f, 0.045f, rng.NextDouble());
                 List<Vector3> path = Wander(hit.point + Vector3.up * 0.2f, length + 0.2f, rng);
                 AddStrand(vertices, triangles, path, thickness);
-                // Now and then a thinner side root splits off partway down.
+                // sometimes a side root
                 if (rng.NextDouble() < 0.5)
                     AddStrand(vertices, triangles, Wander(path[rng.Next(2, Segments - 2)], length * 0.5f, rng), thickness * 0.55f);
             }
@@ -53,7 +52,7 @@ namespace HollowGlow
             return roots;
         }
 
-        // Points hanging down from a start, each step drifting a little sideways.
+        // points going down, drifting sideways
         private static List<Vector3> Wander(Vector3 start, float length, System.Random rng)
         {
             var path = new List<Vector3> { start };
@@ -68,7 +67,7 @@ namespace HollowGlow
             return path;
         }
 
-        // A thin four-sided tube along the path, tapering to a point at the end.
+        // thin 4 sided tube tapering to a point
         private static void AddStrand(List<Vector3> vertices, List<int> triangles, List<Vector3> path, float thickness)
         {
             int first = vertices.Count;
@@ -93,7 +92,7 @@ namespace HollowGlow
                     int b = first + s * Sides + (v + 1) % Sides;
                     int c = a + Sides;
                     int d = b + Sides;
-                    // The root material draws both sides, so the winding doesn't need to face out.
+                    // two sided material so winding doesn't matter
                     triangles.AddRange(new[] { a, c, b, b, c, d });
                 }
             }

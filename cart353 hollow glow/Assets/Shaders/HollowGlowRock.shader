@@ -1,13 +1,7 @@
-// Cave rock: two rock textures (Rock Wall 02 and Marble Rock 03), each with colour, normal and
-// roughness maps, projected onto the walls from all three axes and blended by which way the surface
-// faces, so nothing stretches across the curved tube. The second rock comes through in big irregular
-// patches; where they meet, each texture's own light and dark detail decides which shows, so the second
-// rock seems to fill the first one's cracks instead of fading over it. It's tinted to the first rock's
-// average colour so the two read as one stone. Rock is fully matte: no highlights, no reflections. A slow tint from 3D noise breaks up the tiling.
-// The mesh's vertex colour carries the rest: red is how open the rock is (low deep in cracks and pockets,
-// which get darkened), green marks ground, where it faces up: sand and rocks under big patches of Moss 001;
-// and blue is Moss 002 growing on the walls. Moss is kept fully matte. Lighting is URP's own, so the sun,
-// spot lights, shadows and fog all work as on any lit material.
+// cave rock: two triplanar rock textures blended in patches, totally matte
+// noise tint to break up tiling
+// vertex colour: r = cavity darkening, g = ground (sand + moss 001), b = wall moss (moss 002)
+// URP lighting so sun, lights, shadows, fog all work
 Shader "Hollow Glow/Rock"
 {
     Properties
@@ -60,13 +54,13 @@ Shader "Hollow Glow/Rock"
             #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
             #pragma multi_compile_fog
 
-            // Fully matte stone: URP's lighting skips highlights and sky reflections when these are set.
+            // no highlights or reflections
             #define _SPECULARHIGHLIGHTS_OFF
             #define _ENVIRONMENTREFLECTIONS_OFF
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 
-            // One shared sampler for every map: DirectX allows only 16 per shader and URP's lighting uses some.
+            // one shared sampler, dx only allows 16
             SAMPLER(sampler_linear_repeat);
             TEXTURE2D(_BaseMap);
             TEXTURE2D(_NormalMap);
@@ -116,7 +110,7 @@ Shader "Hollow Glow/Rock"
                 float fogFactor : TEXCOORD3;
             };
 
-            // The three projections of one point and how much each counts.
+            // three projections + weights
             struct Triplanar
             {
                 float2 uvX;
@@ -176,7 +170,7 @@ Shader "Hollow Glow/Rock"
                 t.uvX = p.zy;
                 t.uvY = p.xz;
                 t.uvZ = p.xy;
-                // How much each axis's projection counts, by how squarely the surface faces it.
+                // weight by how much the surface faces each axis
                 t.blend = pow(abs(normal), 4.0);
                 t.blend /= dot(t.blend, 1.0);
                 t.normal = normal;
@@ -190,8 +184,7 @@ Shader "Hollow Glow/Rock"
                      + SAMPLE_TEXTURE2D(map, samplerMap, t.uvZ) * t.blend.z;
             }
 
-            // Each projection's normal map, turned to lie on the surface it covers, then blended
-            // ("whiteout" triplanar normals).
+            // triplanar normals (whiteout blend)
             float3 SampleTriplanarNormal(TEXTURE2D_PARAM(map, samplerMap), Triplanar t)
             {
                 half3 axisSign = sign(t.normal);
@@ -218,8 +211,7 @@ Shader "Hollow Glow/Rock"
                 half3 albedoA = SampleTriplanar(TEXTURE2D_ARGS(_BaseMap, sampler_linear_repeat), rock).rgb;
                 half3 albedoB = SampleTriplanar(TEXTURE2D_ARGS(_SecondMap, sampler_linear_repeat), rock).rgb * _SecondTint.rgb;
 
-                // Where the second rock shows: broad noise patches, then a height blend so the edge follows
-                // the brighter, raised detail of whichever texture stands proud at that spot.
+                // second rock in noise patches, edge follows the texture detail
                 float patch = Fbm(input.positionWS * _BlendScale + 31.0);
                 float cover = smoothstep(1.0 - _SecondCover - 0.12, 1.0 - _SecondCover + 0.12, patch);
                 float heightA = Luminance3(albedoA) + (1.0 - cover);
@@ -237,10 +229,10 @@ Shader "Hollow Glow/Rock"
                     SampleTriplanar(TEXTURE2D_ARGS(_RoughnessMap, sampler_linear_repeat), rock).r,
                     SampleTriplanar(TEXTURE2D_ARGS(_SecondRoughness, sampler_linear_repeat), rock).r, second);
 
-                // A slow tint over metres, so the repeating textures don't line up into a pattern.
+                // slow tint so the tiling doesn't show
                 albedo *= _Tint.rgb * lerp(0.8, 1.12, Fbm(input.positionWS * 0.18));
 
-                // Ground: sand and pebbles seen from above, mostly carpeted with moss, only where it faces up.
+                // ground: sand + moss, only on upward faces
                 float ground = saturate(input.color.g) * smoothstep(0.35, 0.75, normal.y);
                 if (ground > 0.001)
                 {
@@ -254,7 +246,7 @@ Shader "Hollow Glow/Rock"
                     half3 mossNormal = UnpackNormalScale(SAMPLE_TEXTURE2D(_GroundMossNormal, sampler_linear_repeat, mossUV), _NormalStrength);
                     half mossRoughness = SAMPLE_TEXTURE2D(_GroundMossRoughness, sampler_linear_repeat, mossUV).r;
 
-                    // Big patches of moss, their edges decided by which texture stands proud, so tufts spill over stones.
+                    // moss patches, edges follow the texture
                     float patches = smoothstep(0.62 - _MossAmount * 0.5, 0.72 - _MossAmount * 0.5, Fbm(input.positionWS * 0.35 + 7.0));
                     float mossHeight = Luminance3(mossAlbedo) * 1.5 + patches;
                     float sandHeight = Luminance3(sandAlbedo) + (1.0 - patches);
@@ -263,7 +255,7 @@ Shader "Hollow Glow/Rock"
                     half3 groundAlbedo = lerp(sandAlbedo, mossAlbedo, moss);
                     half3 tangentNormal = normalize(lerp(sandNormal, mossNormal, moss));
                     float3 groundNormal = normalize(float3(tangentNormal.x + normal.x, abs(tangentNormal.z) * normal.y, tangentNormal.y + normal.z));
-                    // Moss is soft and never shiny, whatever its roughness map says.
+                    // moss never shiny
                     half groundRoughness = lerp(sandRoughness, max(mossRoughness, 0.92), moss);
 
                     albedo = lerp(albedo, groundAlbedo, ground);
@@ -271,8 +263,7 @@ Shader "Hollow Glow/Rock"
                     roughness = lerp(roughness, groundRoughness, ground);
                 }
 
-                // Wall moss: Moss 002 wherever the mesh says moss grows. Its outline follows the texture's own tufts
-                // instead of a smooth stain. Soft and matte, like the ground moss.
+                // wall moss where the mesh says, outline follows the tufts
                 float mossAmount = saturate(input.color.b);
                 if (mossAmount > 0.01)
                 {
@@ -286,7 +277,7 @@ Shader "Hollow Glow/Rock"
                     roughness = lerp(roughness, max(SampleTriplanar(TEXTURE2D_ARGS(_WallMossRoughness, sampler_linear_repeat), mossProjection).r, 0.92), moss);
                 }
 
-                // Deep in a crack or pocket the rock is darker and gets less bounced light.
+                // darker in cracks
                 float cavity = 1.0 - saturate(input.color.r);
                 albedo *= lerp(1.0, 1.0 - _CrevicePower, cavity);
 
@@ -313,7 +304,7 @@ Shader "Hollow Glow/Rock"
             ENDHLSL
         }
 
-        // Shadows and depth come straight from URP's Lit shader; only the colour pass is custom.
+        // shadow/depth from URP Lit, only the colour pass is custom
         UsePass "Universal Render Pipeline/Lit/ShadowCaster"
         UsePass "Universal Render Pipeline/Lit/DepthOnly"
         UsePass "Universal Render Pipeline/Lit/DepthNormals"

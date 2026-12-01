@@ -3,8 +3,8 @@ using UnityEngine.InputSystem;
 
 namespace HollowGlow
 {
-    // First-person walking: WASD to move, mouse to look, Shift to sprint, Space to jump.
-    // Click the Game view to capture the cursor, Esc to release it.
+    // first person: WASD, mouse, shift sprint, space jump
+    // click to lock cursor, esc to release
     [RequireComponent(typeof(CharacterController))]
     public class PlayerController : MonoBehaviour
     {
@@ -54,7 +54,7 @@ namespace HollowGlow
 
             if (_controller.isGrounded)
             {
-                // Small downward push keeps the controller glued to bumpy cave floors.
+                // small push down so it sticks to bumpy floors
                 _verticalVelocity = -2f;
                 if (keyboard.spaceKey.wasPressedThisFrame)
                     _verticalVelocity = Mathf.Sqrt(_jumpHeight * -2f * _gravity);
@@ -65,7 +65,7 @@ namespace HollowGlow
             _controller.Move(move * Time.deltaTime);
         }
 
-        // Moving a CharacterController directly needs it switched off for a moment.
+        // have to disable the controller to move it
         public void Teleport(Vector3 position, Quaternion rotation)
         {
             _controller.enabled = false;

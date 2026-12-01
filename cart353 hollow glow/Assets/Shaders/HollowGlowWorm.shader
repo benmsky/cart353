@@ -1,8 +1,5 @@
-// Glow-worm strands: unlit and brighter than white, so bloom turns them into soft points of light.
-// Each vertex carries its worm's details in its UVs: uv0.x is how bright that part glows (faint along
-// the silk thread, bright in the beads), uv1.x is the worm's own phase and uv1.y is how far that point
-// hangs below where the thread is stuck to the roof. The shader uses them to sway every strand on its own
-// rhythm, swinging more the further down it hangs, and to slowly twinkle each worm brighter and dimmer.
+// glow worm strands, unlit + brighter than white for bloom
+// uv0.x = glow, uv1.x = phase, uv1.y = how far down. sway + twinkle
 Shader "Hollow Glow/Glow Worm"
 {
     Properties
@@ -58,13 +55,13 @@ Shader "Hollow Glow/Glow Worm"
                 float phase = input.worm.x * 6.2831;
                 float drop = input.worm.y;
 
-                // A hanging thread pivots at the roof, so it swings by the square of how far down it is.
+                // swings more the further down
                 float3 positionWS = TransformObjectToWorld(input.positionOS.xyz);
                 float swing = _SwayAmount * drop * drop;
                 positionWS.x += sin(time * _SwaySpeed + phase) * swing;
                 positionWS.z += cos(time * _SwaySpeed * 0.77 + phase * 1.3) * swing;
 
-                // A slow breathing glow, each worm on its own speed and timing.
+                // slow twinkle, each worm on its own timing
                 float twinkle = 0.55 + 0.45 * sin(time * _TwinkleSpeed * (0.6 + input.worm.x) + phase * 7.0);
 
                 output.positionCS = TransformWorldToHClip(positionWS);

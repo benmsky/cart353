@@ -8,8 +8,7 @@ using UnityEngine.Rendering.Universal;
 
 namespace HollowGlow.Editor
 {
-    // Builds the cave scene from scratch. Runs once on its own the first time the project
-    // compiles, and again any time from the menu: Hollow Glow > Rebuild Cave Scene.
+    // builds the whole cave scene. runs on first compile, or from Hollow Glow > Rebuild Cave Scene
     [InitializeOnLoad]
     public static class HollowGlowSetup
     {
@@ -68,9 +67,7 @@ namespace HollowGlow.Editor
             if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
-            // Almost no ambient light, so a room is only as bright as what glows in it: sunlight in the main
-            // cave, and crystals, glow-worms and motes deeper in. Plain rooms are dark. The sky is only seen
-            // through openings in the roof; flat ambient keeps it from brightening the rock.
+            // basically no ambient so rooms are only lit by what glows in them (sun, crystals, worms)
             RenderSettings.skybox = SkyMaterial();
             RenderSettings.ambientMode = AmbientMode.Flat;
             RenderSettings.ambientLight = new Color(0.006f, 0.008f, 0.009f);
@@ -81,7 +78,7 @@ namespace HollowGlow.Editor
 
             var player = CreatePlayer();
 
-            // Bloom spreads light off anything brighter than white, so glowing materials actually glow.
+            // bloom so anything brighter than white actually glows
             var volume = new GameObject("Glow").AddComponent<Volume>();
             volume.isGlobal = true;
             volume.sharedProfile = GlowProfile();
@@ -109,7 +106,7 @@ namespace HollowGlow.Editor
             Directory.CreateDirectory(Path.GetDirectoryName(ScenePath));
             EditorSceneManager.SaveScene(scene, ScenePath);
 
-            // Make the cave the scene that plays first in a build.
+            // cave plays first in a build
             var scenes = EditorBuildSettings.scenes.Where(s => s.path != ScenePath).ToList();
             scenes.Insert(0, new EditorBuildSettingsScene(ScenePath, true));
             EditorBuildSettings.scenes = scenes.ToArray();
@@ -120,7 +117,7 @@ namespace HollowGlow.Editor
         private static PlayerController CreatePlayer()
         {
             var player = new GameObject("Player");
-            player.layer = 2; // Ignore Raycast, so the floor probes never hit the player.
+            player.layer = 2; // ignore raycast so floor probes don't hit the player
             var capsule = player.AddComponent<CharacterController>();
             capsule.height = 1.8f;
             capsule.radius = 0.3f;
@@ -150,15 +147,14 @@ namespace HollowGlow.Editor
             return controller;
         }
 
-        // Blue sky, sun and clouds from the Hollow Glow sky shader. An older sky made with another shader
-        // is replaced rather than switched over, since its leftover values (like a much bigger sun) would carry across.
+        // sky material. old one gets replaced, its leftover values mess things up
         private static Material SkyMaterial()
         {
             var shader = Shader.Find("Hollow Glow/Sky");
             var material = AssetDatabase.LoadAssetAtPath<Material>(SkyPath);
             if (material != null && material.shader == shader)
             {
-                // Back to the shader's defaults, so tuning the shader reaches the sky on the next rebuild.
+                // reset to shader defaults so shader tweaks show up on rebuild
                 var defaults = new Material(shader);
                 material.CopyPropertiesFromMaterial(defaults);
                 Object.DestroyImmediate(defaults);
@@ -187,9 +183,8 @@ namespace HollowGlow.Editor
             return profile;
         }
 
-        // Emission pushed well past white, so bloom picks it up.
-        // The glow-worm shader: unlit, brighter than white, swaying and twinkling. An older glow-worm
-        // material made with another shader is replaced; this one is reset to the shader's defaults.
+        // worm material, unlit + brighter than white for bloom
+        // old version gets replaced and reset to defaults
         private static Material GlowWormMaterial()
         {
             var shader = Shader.Find("Hollow Glow/Glow Worm");
@@ -209,7 +204,7 @@ namespace HollowGlow.Editor
             return material;
         }
 
-        // Glowing crystals from the Hollow Glow crystal shader, reset to its defaults on every rebuild.
+        // crystal material, reset every rebuild
         private static Material CrystalMaterial()
         {
             var shader = Shader.Find("Hollow Glow/Crystal");
@@ -229,7 +224,7 @@ namespace HollowGlow.Editor
             return material;
         }
 
-        // Dark, dry tree roots, drawn on both sides since the strands twist every which way.
+        // roots, dark and two sided since they twist around
         private static Material RootMaterial()
         {
             var material = AssetDatabase.LoadAssetAtPath<Material>(RootPath);
@@ -246,7 +241,7 @@ namespace HollowGlow.Editor
             return material;
         }
 
-        // Drifting motes: URP's unlit particle shader, added on top so overlapping specks build up into a glow.
+        // motes, additive particles so they stack into a glow
         private static Material GlowMoteMaterial()
         {
             var material = AssetDatabase.LoadAssetAtPath<Material>(GlowMotePath);
@@ -270,7 +265,7 @@ namespace HollowGlow.Editor
             return material;
         }
 
-        // A round spot, solid in the middle and fading to nothing at the edge, for each mote.
+        // soft round dot for each mote
         private static Texture2D SoftDot()
         {
             var texture = AssetDatabase.LoadAssetAtPath<Texture2D>(SoftDotPath);
@@ -294,9 +289,8 @@ namespace HollowGlow.Editor
             return AssetDatabase.LoadAssetAtPath<Texture2D>(SoftDotPath);
         }
 
-        // Dark, see-through water. It doesn't mirror the sky (that turned every pool blue); it reads by
-        // the glints its ripples catch from nearby lights, and by the rock showing through at the edges.
-        // Set up again on every rebuild, so changes here reach the existing material.
+        // dark see-through water, no sky reflection (made every pool blue)
+        // reads from ripple glints + rock showing at the edges
         private static Material WaterMaterial()
         {
             var material = AssetDatabase.LoadAssetAtPath<Material>(WaterPath);
@@ -314,8 +308,7 @@ namespace HollowGlow.Editor
             material.SetFloat("_EnvironmentReflections", 0f);
             material.EnableKeyword("_ENVIRONMENTREFLECTIONS_OFF");
 
-            // Two ripple layers: the main normal map and the detail normal map, which PoolLife slides
-            // past each other at runtime.
+            // two ripple layers, PoolLife slides them past each other
             Texture2D ripples = RippleTexture();
             material.SetTexture("_BumpMap", ripples);
             material.SetFloat("_BumpScale", 0.55f);
@@ -327,8 +320,7 @@ namespace HollowGlow.Editor
             return material;
         }
 
-        // A tiling normal map of soft, overlapping ripples, drawn from a handful of sine waves whose
-        // directions all repeat across the square, so the edges match up.
+        // tiling ripple normal map from a few sine waves that wrap
         private static Texture2D RippleTexture()
         {
             var texture = AssetDatabase.LoadAssetAtPath<Texture2D>(RipplePath);
@@ -368,7 +360,7 @@ namespace HollowGlow.Editor
             return AssetDatabase.LoadAssetAtPath<Texture2D>(RipplePath);
         }
 
-        // Falling droplets: pale, unlit and slightly see-through.
+        // falling drops, pale + unlit + a bit see-through
         private static Material DropletMaterial()
         {
             var material = AssetDatabase.LoadAssetAtPath<Material>(DropletPath);
@@ -384,7 +376,7 @@ namespace HollowGlow.Editor
             return material;
         }
 
-        // URP's own material editor normally does this when Surface Type is switched to Transparent.
+        // same thing URP's editor does when you switch to transparent
         private static void MakeTransparent(Material material)
         {
             material.SetFloat("_Surface", 1f);
@@ -399,7 +391,7 @@ namespace HollowGlow.Editor
             material.renderQueue = (int)RenderQueue.Transparent;
         }
 
-        // Lit like the rock, drawn on both sides, and coloured by height up each blade.
+        // grass, lit like the rock, two sided, colour goes up the blade
         private static Material GrassMaterial()
         {
             var material = AssetDatabase.LoadAssetAtPath<Material>(GrassPath);
@@ -417,8 +409,7 @@ namespace HollowGlow.Editor
             return material;
         }
 
-        // A strip of colour from the root of a blade (bottom) to its tip (top): deep green in the shade
-        // at the base, through fresh green, to sun-bleached yellow at the tips.
+        // colour strip root to tip: dark green, green, yellow tips
         private static Texture2D GrassColour()
         {
             var texture = AssetDatabase.LoadAssetAtPath<Texture2D>(GrassColourPath);
@@ -445,9 +436,8 @@ namespace HollowGlow.Editor
             return AssetDatabase.LoadAssetAtPath<Texture2D>(GrassColourPath);
         }
 
-        // Stone from the Hollow Glow rock shader. Like the sky, it's reset to the shader's defaults on
-        // every rebuild, and an older rock material made with another shader is replaced.
-        // The Cave Rocks pack (Splanyic, CC-BY-4.0), sorted by what each piece is for.
+        // rock material, reset every rebuild like the sky
+        // Cave Rocks pack by Splanyic (CC-BY-4.0), sorted by what each piece is for
         private static RockKit BuildRockKit()
         {
             Material ground = PackMaterial("T_CaveSetGround");
@@ -476,7 +466,7 @@ namespace HollowGlow.Editor
             return new RockPiece { Mesh = mesh, Material = material };
         }
 
-        // A lit material from one of the pack's texture sets: its colour map and its normal map.
+        // lit material from one of the pack's texture sets
         private static Material PackMaterial(string name)
         {
             string path = $"{RockModelsPath}/{name}.mat";
@@ -495,7 +485,7 @@ namespace HollowGlow.Editor
             return material;
         }
 
-        // Wildflower petals: lit, matte and two-sided, coloured from a little palette strip.
+        // petals, matte + two sided, colour from the palette strip
         private static Material PetalMaterial()
         {
             var material = AssetDatabase.LoadAssetAtPath<Material>(PetalPath);
@@ -513,7 +503,7 @@ namespace HollowGlow.Editor
             return material;
         }
 
-        // Four soft petal colours side by side (butter yellow, white, lilac, coral), then the flower centre.
+        // palette: yellow, white, lilac, coral, then flower centre
         private static Texture2D PetalPalette()
         {
             var texture = AssetDatabase.LoadAssetAtPath<Texture2D>(PetalPalettePath);
@@ -536,7 +526,7 @@ namespace HollowGlow.Editor
             return AssetDatabase.LoadAssetAtPath<Texture2D>(PetalPalettePath);
         }
 
-        // Dark iron for the lantern's frame.
+        // dark iron for the lantern frame
         private static Material LanternMetalMaterial()
         {
             var material = AssetDatabase.LoadAssetAtPath<Material>(LanternMetalPath);
@@ -553,7 +543,7 @@ namespace HollowGlow.Editor
             return material;
         }
 
-        // The glowing glass: unlit and brighter than white, so it blooms like a flame behind glass.
+        // lantern glass, unlit + brighter than white so it blooms
         private static Material LanternFlameMaterial()
         {
             var material = AssetDatabase.LoadAssetAtPath<Material>(LanternFlamePath);
@@ -568,7 +558,7 @@ namespace HollowGlow.Editor
             return material;
         }
 
-        // No highlights and no sky reflections, so rock never shines, only takes light.
+        // no highlights or reflections so rock never shines
         private static void MakeMatte(Material material)
         {
             material.SetFloat("_Smoothness", 0f);
@@ -578,7 +568,7 @@ namespace HollowGlow.Editor
             material.EnableKeyword("_ENVIRONMENTREFLECTIONS_OFF");
         }
 
-        // The pack's textures are 4K; 2K is plenty at cave distances and keeps memory down.
+        // pack textures are 4k, 2k is plenty
         private static Texture2D PackTexture(string file, bool normalMap)
         {
             string path = $"{RockModelsPath}/Textures/{file}";
@@ -636,8 +626,7 @@ namespace HollowGlow.Editor
             return material;
         }
 
-        // One of the Poly Haven or ambientCG maps (all CC0), capped at 2K and with the right colour space:
-        // only colour maps are sRGB.
+        // poly haven / ambientCG maps (CC0), max 2k, only colour maps are sRGB
         private static Texture2D RockTexture(string path, TextureImporterType type, bool colour)
         {
             if (AssetImporter.GetAtPath(path) is TextureImporter importer

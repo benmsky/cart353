@@ -4,18 +4,16 @@ using UnityEngine.Rendering;
 
 namespace HollowGlow
 {
-    // Glow-worms on a chamber's ceiling. Like the real thing, each one hangs a fine silk thread beaded
-    // with little glowing droplets, brightest at the tip. They gather in clusters, like constellations,
-    // with loners scattered between. Everything is merged into one mesh, so a whole hall is a single draw;
-    // the glow-worm shader sways and twinkles them. Soft motes drift through the air below.
-    // These stand in for the real worms (autonomous agents) that come later.
+    // glow worms on the ceiling, silk threads with glowing beads, brightest at the tip
+    // clusters + loners, all one mesh, shader does sway + twinkle. motes below
+    // placeholder until the real agent worms
     public static class GlowWorms
     {
         private const int BeadSides = 6;
         private const float ThreadGlow = 0.18f;
         private const float DropletGlow = 0.55f;
 
-        // Full rooms get the lights and motes too; a hall gets just a small patch of shorter worms.
+        // rooms get lights + motes, halls just a small patch
         public static GameObject Build(Transform parent, CaveSection chamber, int count, float floorLevel,
             Material material, Material moteMaterial, Color lightColor, System.Random rng,
             float maxLength = 1.8f, bool roomEffects = true)
@@ -23,7 +21,7 @@ namespace HollowGlow
             Physics.SyncTransforms();
             var strands = new Strands();
 
-            // Clusters first, each a patch of ceiling that the worms crowd into, then a share of loners.
+            // clusters first, then loners
             int clusters = Mathf.Max(3, count / 30);
             var centres = new List<CeilingSpot>();
             for (int i = 0; i < clusters; i++)
@@ -34,7 +32,7 @@ namespace HollowGlow
                 float t, across;
                 if (rng.NextDouble() < 0.8)
                 {
-                    // Scattered around a cluster centre, thickest in the middle.
+                    // spread around the cluster centre, thicker in the middle
                     CeilingSpot centre = centres[rng.Next(centres.Count)];
                     t = centre.Along + Gaussian(rng) * 0.04f;
                     across = centre.Across + Gaussian(rng) * 0.12f;
@@ -56,16 +54,14 @@ namespace HollowGlow
             meshRenderer.sharedMaterial = material;
             meshRenderer.shadowCastingMode = ShadowCastingMode.Off;
 
-            // Bloom makes the worms look like they glow, but can't light the rock around them, so each
-            // cluster gets a light just below it that bathes the ceiling and walls nearby in its glow.
+            // bloom can't light the rock so each cluster gets a light under it
             foreach (CeilingSpot centre in centres)
                 if (FindRoof(chamber, centre.Along, centre.Across, floorLevel, out Vector3 roof))
                     AddGlow(worms.transform, "Cluster Light", roof + Vector3.down * 1.2f, lightColor,
                         roomEffects ? 7f : 3.5f, roomEffects ? 8f : 4.5f);
             if (!roomEffects) return worms;
 
-            // And a softer wash through the whole room. None of these cast shadows, so their reach is kept
-            // inside the room, or the teal would shine through the rock and flood the rooms beside it.
+            // plus softer room lights. no shadows so keep range inside the room or it leaks
             for (int i = 0; i < 3; i++)
             {
                 float t = 0.3f + i * 0.2f;
@@ -78,7 +74,7 @@ namespace HollowGlow
             return worms;
         }
 
-        // A shadowless point light, for glowing things to light what's around them.
+        // shadowless point light helper
         public static Light AddGlow(Transform parent, string name, Vector3 position, Color colour, float intensity, float range)
         {
             var light = new GameObject(name).AddComponent<Light>();
@@ -92,7 +88,7 @@ namespace HollowGlow
             return light;
         }
 
-        // The roof straight above a spot given as how far along the room and how far across.
+        // roof above a spot (along, across)
         private static bool FindRoof(CaveSection chamber, float t, float across, float floorLevel, out Vector3 roof)
         {
             Vector3 floor = chamber.FloorAt(t);
@@ -104,8 +100,7 @@ namespace HollowGlow
             return hit;
         }
 
-        // Soft specks drifting slowly up and wandering through the air, fading in and out. A few of them
-        // carry a tiny light, so little pools of glow drift across the rock as they pass.
+        // motes drifting up, a few carry tiny lights
         public static void AddMotes(Transform parent, CaveSection chamber, float floorLevel, Material material, Color colour)
         {
             Vector3 middle = chamber.FloorAt(0.5f);
@@ -159,8 +154,7 @@ namespace HollowGlow
                 new[] { new GradientAlphaKey(0f, 0f), new GradientAlphaKey(1f, 0.25f), new GradientAlphaKey(1f, 0.7f), new GradientAlphaKey(0f, 1f) });
             fade.color = gradient;
 
-            // The template the lights module copies for each lit mote; switched off itself so it doesn't
-            // shine from where it sits.
+            // template light for the lights module, turned off itself
             Light template = AddGlow(motes.transform, "Mote Light", motes.transform.position, colour, 1.6f, 2.8f);
             template.enabled = false;
             ParticleSystem.LightsModule lights = particles.lights;
@@ -179,15 +173,14 @@ namespace HollowGlow
             particles.Play();
         }
 
-        // A point on the ceiling given as how far along the room and how far across.
+        // ceiling point (along, across)
         private struct CeilingSpot
         {
             public float Along, Across;
             public CeilingSpot(float along, float across) { Along = along; Across = across; }
         }
 
-        // Builds every worm into one mesh. Each vertex also records, for the glow-worm shader, how bright it
-        // glows (uv0.x), its worm's phase (uv1.x) and how far below the roof it hangs (uv1.y).
+        // all worms into one mesh. uv0.x = glow, uv1.x = phase, uv1.y = how far down
         private class Strands
         {
             private readonly List<Vector3> _vertices = new List<Vector3>();
@@ -199,7 +192,7 @@ namespace HollowGlow
             {
                 Vector3 tip = anchor + Vector3.down * length;
                 AddThread(anchor, tip, 0.006f, anchor.y, phase);
-                // Little sticky droplets strung down the thread, then the worm's bright tip.
+                // beads down the thread, then the bright tip
                 int droplets = rng.Next(2, 6);
                 for (int d = 1; d <= droplets; d++)
                 {
@@ -209,7 +202,7 @@ namespace HollowGlow
                 AddBead(tip, Lerp(0.03f, 0.055f, rng.NextDouble()), 1f, anchor.y, phase);
             }
 
-            // Two crossed thin strips, so the thread shows from every side.
+            // two crossed strips so the thread shows from any side
             private void AddThread(Vector3 top, Vector3 bottom, float width, float anchorY, float phase)
             {
                 foreach (Vector3 side in new[] { Vector3.right, Vector3.forward })
@@ -219,13 +212,13 @@ namespace HollowGlow
                     Add(top + side * width, ThreadGlow, anchorY, phase);
                     Add(bottom - side * width, ThreadGlow, anchorY, phase);
                     Add(bottom + side * width, ThreadGlow, anchorY, phase);
-                    // Both windings, so the strip shows from front and back.
+                    // both windings so it shows front and back
                     _triangles.AddRange(new[] { first, first + 2, first + 1, first + 1, first + 2, first + 3 });
                     _triangles.AddRange(new[] { first, first + 1, first + 2, first + 1, first + 3, first + 2 });
                 }
             }
 
-            // A small low-poly ball: a ring of points between a top and a bottom point.
+            // little low poly ball
             private void AddBead(Vector3 centre, float radius, float glow, float anchorY, float phase)
             {
                 int top = _vertices.Count;
@@ -258,7 +251,7 @@ namespace HollowGlow
                 mesh.SetUVs(0, _glow);
                 mesh.SetUVs(1, _worm);
                 mesh.SetTriangles(_triangles, 0);
-                // Bounds padded for the sway, so swinging strands are never culled at the screen's edge.
+                // pad bounds for the sway so it doesn't get culled
                 mesh.RecalculateBounds();
                 Bounds bounds = mesh.bounds;
                 bounds.Expand(0.5f);
@@ -267,7 +260,7 @@ namespace HollowGlow
             }
         }
 
-        // A bell-curve random number, mostly between -2 and 2.
+        // bell curve random, mostly -2..2
         private static float Gaussian(System.Random rng)
         {
             double u = 1.0 - rng.NextDouble(), v = rng.NextDouble();

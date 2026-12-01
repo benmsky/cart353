@@ -4,10 +4,8 @@ using UnityEngine.Rendering;
 
 namespace HollowGlow
 {
-    // Small pools of water. Each one sinks a steep-banked basin into the room's floor and fills it to
-    // well below the rim, so you look down a slope of wet rock to reach the water, and the edge of the
-    // water is wherever it meets rock, so every shoreline is different. PoolLife keeps them moving
-    // and, under a roof, drips water onto them.
+    // small pools: dig a basin, fill it below the rim so the shore follows the rock
+    // PoolLife does the ripples and drips
     public static class Pools
     {
         private const int Edge = 28;
@@ -48,7 +46,7 @@ namespace HollowGlow
                 floorMesh.vertices = floor;
                 floorMesh.RecalculateNormals();
                 floorMesh.RecalculateBounds();
-                // Re-cook the collider so the player walks down into the basin.
+                // redo the collider so you can walk into the basin
                 var collider = parent.GetComponent<MeshCollider>();
                 collider.sharedMesh = null;
                 collider.sharedMesh = floorMesh;
@@ -68,13 +66,12 @@ namespace HollowGlow
             var meshRenderer = pools.AddComponent<MeshRenderer>();
             meshRenderer.sharedMaterial = material;
             meshRenderer.shadowCastingMode = ShadowCastingMode.Off;
-            // A room open to the sky has no roof for water to drip from.
+            // no drips with an open roof
             if (surfaces.Count > 0) pools.AddComponent<PoolLife>().Setup(surfaces, dropletMaterial, rng.Next(), room.SkyOpening <= 0);
             return pools;
         }
 
-        // The lowest floor point in a ring around the centre: the water can't rise above it. Fails on
-        // slopes and near walls, where a basin would spill.
+        // lowest floor around the centre = max water level. fails near walls/slopes
         private static bool FindRim(Vector3 centre, float radius, out float rim)
         {
             rim = float.MaxValue;
@@ -90,10 +87,8 @@ namespace HollowGlow
             return highest - rim < 0.9f;
         }
 
-        // Pushes the floor down into a lopsided basin: it drops away steeply just inside the rim, then
-        // levels out into a deep bottom. Noise makes some sides shelve off gently and others plunge, so
-        // the shoreline wanders.
-        // Only upward-facing points near the floor's height move, so walls and formations are left alone.
+        // push the floor into a lopsided basin, steep at the edge, noise for variety
+        // only floor points move
         private static void Carve(Vector3[] floor, Vector3[] normals, Vector3 centre, float radius, float depth, float seed)
         {
             for (int v = 0; v < floor.Length; v++)
@@ -116,8 +111,7 @@ namespace HollowGlow
             return hit;
         }
 
-        // A flat disc out to the bowl's rim, fanned into triangles facing up. UVs follow the world,
-        // so the ripples line up and stay the same size in every pool.
+        // flat water disc, world uvs so ripples match between pools
         private static void AddDisc(List<Vector3> vertices, List<Vector2> uvs, List<int> triangles,
             Vector3 centre, float radius, float level)
         {

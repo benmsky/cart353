@@ -1,7 +1,6 @@
-// The sky seen through openings in the cave roof: a blue gradient, a sun with a soft glow, and a
-// layer of puffy clouds drifting overhead. The clouds are noise projected onto a flat layer high
-// above, so they shrink and thin toward the horizon the way real ones do. The sun's direction is
-// set from the cave's sunlight at runtime, so the light and the sun in the sky always agree.
+// sky through the roof: blue gradient, sun, drifting clouds
+// clouds projected on a flat layer so they thin toward the horizon
+// sun direction set from the sunlight at runtime
 Shader "Hollow Glow/Sky"
 {
     Properties
@@ -65,7 +64,7 @@ Shader "Hollow Glow/Sky"
             {
                 Varyings output;
                 output.positionCS = TransformObjectToHClip(input.positionOS.xyz);
-                // The skybox mesh is centred on the camera, so each vertex is a view direction.
+                // skybox centred on the camera so vertex = view direction
                 output.direction = input.positionOS.xyz;
                 return output;
             }
@@ -77,7 +76,7 @@ Shader "Hollow Glow/Sky"
                 return frac(p.x * p.y * p.z * (p.x + p.y + p.z));
             }
 
-            // Smooth value noise between hashed lattice points.
+            // value noise
             float Noise(float3 p)
             {
                 float3 i = floor(p);
@@ -90,7 +89,7 @@ Shader "Hollow Glow/Sky"
                          lerp(Hash(i + float3(0, 1, 1)), Hash(i + float3(1, 1, 1)), f.x), f.y), f.z);
             }
 
-            // Several octaves of noise; the big ones make the shape of each cloud, the small ones its fluff.
+            // octaves, big = cloud shape, small = fluff
             float Fbm(float3 p)
             {
                 float value = 0.0;
@@ -104,14 +103,14 @@ Shader "Hollow Glow/Sky"
                 return value;
             }
 
-            // How much cloud there is at a point on the cloud layer, from 0 (clear) to 1 (solid).
+            // cloud amount 0-1
             float CloudDensity(float2 uv, float time)
             {
                 float3 p = float3(uv + float2(time, time * 0.35) * _CloudSpeed * 10.0, time * 0.015);
-                // A slow wobble in where the noise is read makes the edges puff and curl.
+                // wobble the lookup so edges curl
                 float2 warp = float2(Noise(p * 0.7), Noise(p * 0.7 + 31.7)) - 0.5;
                 float shape = Fbm(p + float3(warp * 0.9, 0));
-                // Broad patches of clear sky between groups of clouds, so they read as separate puffs.
+                // clear patches so clouds read as separate puffs
                 float clusters = smoothstep(0.3, 0.7, Noise(p * 0.22 + 5.3));
                 float threshold = lerp(0.78, 0.32, _CloudCover) + (1.0 - clusters) * 0.25;
                 return smoothstep(threshold - _CloudSoftness, threshold + _CloudSoftness, shape);
@@ -123,36 +122,36 @@ Shader "Hollow Glow/Sky"
                 float3 sunDirection = normalize(_SunDirection.xyz);
                 float up = direction.y;
 
-                // Pale near the horizon, deepening to rich blue overhead.
+                // pale at the horizon, deep blue up top
                 float height = saturate(up);
                 float3 sky = lerp(_HorizonColor.rgb, _ZenithColor.rgb, pow(height, 0.55));
                 if (up < 0) sky = _HorizonColor.rgb * 0.8;
 
-                // A sharp disk, a tight halo and a wide warm haze.
+                // sun disk + halo + haze
                 float sunDot = dot(direction, sunDirection);
                 float disk = smoothstep(1.0 - _SunSize, 1.0 - _SunSize * 0.6, sunDot);
                 float halo = pow(saturate(sunDot), 400.0) * 1.2 + pow(saturate(sunDot), 32.0) * 0.25
                     + pow(saturate(sunDot), 4.0) * 0.18;
                 float3 sun = _SunColor.rgb * (disk * _SunIntensity + halo * _SunGlow);
 
-                // Project the view ray onto a flat cloud layer, so clouds bunch up toward the horizon.
+                // project onto the cloud layer
                 float3 color = sky + sun;
                 if (up > 0.0)
                 {
                     float2 uv = direction.xz / (up + 0.12) * _CloudScale;
                     float time = _Time.y;
                     float density = CloudDensity(uv, time);
-                    // A second look a little toward the sun: thicker cloud there means this side is in shadow.
+                    // sample toward the sun, thicker = this side's shadowed
                     float towardSun = CloudDensity(uv + sunDirection.xz * 0.18, time);
                     float lit = saturate(1.0 - (towardSun - density) * 2.5);
                     float3 cloud = lerp(_CloudShade.rgb, _CloudColor.rgb, lit);
-                    // Edges near the sun glow where light shines through the thin fluff.
+                    // edges glow near the sun
                     cloud += _SunColor.rgb * pow(saturate(sunDot), 16.0) * (1.0 - density) * 0.5;
-                    // The whole sun-facing side of the sky's clouds picks up a warm blush.
+                    // warm blush on the sun side
                     cloud = lerp(cloud, cloud * _SunColor.rgb * 1.25, pow(saturate(sunDot * 0.5 + 0.5), 3.0) * lit * 0.6);
 
                     density *= smoothstep(0.0, 0.18, up);
-                    // Thick cloud hides the sun disk, but a little of its glow still shows through.
+                    // thick cloud hides the sun but some glow gets through
                     color = lerp(color, cloud + halo * _SunGlow * 0.3 * _SunColor.rgb, density);
                 }
                 return float4(color, 1.0);

@@ -4,9 +4,7 @@ using UnityEngine.Rendering;
 
 namespace HollowGlow
 {
-    // Keeps a room's pools from looking painted on. Two layers of ripples slide across each other so
-    // the glints never sit still. Under a roof, water also gathers on the rock above each pool, swells
-    // into a droplet, lets go and falls into the water.
+    // makes pools alive: two drifting ripple layers + drips from the ceiling
     public class PoolLife : MonoBehaviour
     {
         public struct Surface
@@ -15,7 +13,7 @@ namespace HollowGlow
             public float Radius;
         }
 
-        // A point on the water with rock straight above it for a droplet to fall from.
+        // spot on the water with rock above it
         private struct DripSpot
         {
             public Vector3 Water;
@@ -27,8 +25,8 @@ namespace HollowGlow
             public GameObject Object;
             public DripSpot Spot;
             public bool Busy;
-            public float Swell; // 0 to 1 while it forms on the rock
-            public float Speed; // downward, once it lets go
+            public float Swell; // 0-1 while forming
+            public float Speed; // falling speed
         }
 
         private const int DropletCount = 4;
@@ -46,7 +44,7 @@ namespace HollowGlow
         private System.Random _rng;
         private float _nextDrip;
 
-        // With drips off (open sky), the pools only get the drifting ripples.
+        // no drips under open sky
         public void Setup(List<Surface> surfaces, Material dropletMaterial, int seed, bool drips)
         {
             _rng = new System.Random(seed);
@@ -56,7 +54,7 @@ namespace HollowGlow
             if (drips) FindDripSpots(surfaces);
             if (_spots.Count == 0) return;
 
-            // Droplets are brighter than white, so they catch a little bloom as they fall.
+            // drops brighter than white so they bloom a bit
             var dropletColor = new MaterialPropertyBlock();
             dropletColor.SetColor(BaseColor, new Color(1.1f, 1.35f, 1.45f, 0.9f));
             for (int i = 0; i < DropletCount; i++)
@@ -75,11 +73,11 @@ namespace HollowGlow
 
         private void Update()
         {
-            // Unity recompiling mid-play wipes private fields, so pick the water back up if that happened.
+            // recompile mid play wipes fields, grab the water again
             if (_water == null) _water = GetComponent<MeshRenderer>();
             if (_block == null) _block = new MaterialPropertyBlock();
 
-            // The two ripple layers drift in different directions at different speeds.
+            // ripple layers drift different ways and speeds
             float t = Time.time;
             _water.GetPropertyBlock(_block);
             _block.SetVector(BaseMapSt, new Vector4(1f, 1f, t * 0.021f, t * 0.013f));
@@ -96,8 +94,7 @@ namespace HollowGlow
             foreach (Droplet droplet in _droplets) UpdateDroplet(droplet);
         }
 
-        // A few points on each pool with rock overhead. Rays that escape to open sky find nothing,
-        // and a spot under a stalactite drips from its tip.
+        // drip spots: rays up from the pool, open sky = nothing
         private void FindDripSpots(List<Surface> surfaces)
         {
             foreach (Surface pool in surfaces)
@@ -129,7 +126,7 @@ namespace HollowGlow
             }
         }
 
-        // Swells on the rock, then falls under gravity until it meets the water.
+        // swell, then fall till it hits water
         private void UpdateDroplet(Droplet droplet)
         {
             if (!droplet.Busy) return;
@@ -150,11 +147,11 @@ namespace HollowGlow
                 return;
             }
             body.position = position;
-            // Stretches out a little as it speeds up.
+            // stretch as it speeds up
             body.localScale = new Vector3(DropletSize.x, DropletSize.y * (1f + droplet.Speed * 0.08f), DropletSize.z);
         }
 
-        // Unity's built-in sphere, scaled down to a droplet.
+        // unity sphere scaled down
         private static Mesh DropletMesh()
         {
             if (_dropletMesh != null) return _dropletMesh;

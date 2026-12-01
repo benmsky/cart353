@@ -5,33 +5,31 @@ using UnityEngine.Rendering;
 
 namespace HollowGlow
 {
-    // One kind of chamber the cave can pick when it grows.
+    // one room type the cave can pick
     [System.Serializable]
     public class ChamberTemplate
     {
         public string Name = "Chamber";
         public float Length = 30f;
-        // Half-width and half-height of the rock at its widest.
+        // half width / half height at the widest
         public Vector2 Size = new Vector2(7f, 6f);
         [Range(0, 80)] public float Turn = 30f;
-        // 0 keeps the roof closed; higher opens it further down the walls to the sky.
+        // 0 = closed roof, higher = bigger sky hole
         [Range(0, 1)] public float SkyOpening;
-        // How many glow-worms hang from the ceiling.
+        // glow worms on the ceiling
         public int GlowWorms;
-        // How many crystal clusters grow from the rock.
+        // crystal clusters
         public int Crystals;
-        // How often this room comes up, compared with the others.
+        // how often this room shows up
         public float Weight = 1f;
-        // The faint glow near the end of the hall leading here, hinting at what's coming.
+        // glow at the end of the hall that hints what's next
         public Color Hint = new Color(1f, 0.75f, 0.5f);
     }
 
-    // Builds the cave in code, one section at a time, following the pitch:
-    // 1. random points trace the floor of each section, joined into one smooth curve
-    // 2. a tube wrapped around the curve, roughed up with noise into rock
-    // 3. the tube swells into the main cave, then narrows into a hall leading out of it
-    // 4. stepping into a hall builds the next chamber at its far end, with a new hall out of that
-    // A new seed every play means a new layout. Press R in play mode to regenerate.
+    // builds the cave one section at a time:
+    // random floor points -> smooth curve -> noisy tube around it
+    // main cave, then a hall, walking into a hall builds the next room
+    // new seed every play, R regenerates
     public class CaveGenerator : MonoBehaviour
     {
         [Header("Layout")]
@@ -42,7 +40,7 @@ namespace HollowGlow
         [SerializeField] private float _mainLength = 36f;
         [SerializeField] private Vector2 _mainSize = new Vector2(8f, 9f);
         [SerializeField, Range(0, 80)] private float _mainTurn = 25f;
-        // The main cave opens to the sky, so the player starts out knowing they're just below the surface.
+        // main cave has the sky hole so you know you're just under the surface
         [SerializeField, Range(0, 1)] private float _mainSkyOpening = 0.7f;
 
         [Header("Halls")]
@@ -50,17 +48,17 @@ namespace HollowGlow
         [SerializeField] private Vector2 _hallSize = new Vector2(1.7f, 1.9f);
         [SerializeField, Range(0, 80)] private float _hallTurn = 35f;
         [SerializeField] private float _hallSlope = 1f;
-        // How close to a hall's entrance the player gets before the next chamber is built.
+        // how close to the hall end before the next room builds
         [SerializeField] private float _hallTriggerDistance = 4f;
-        // Inside a hall the darkness closes in, so the next room is built where nobody can see it.
+        // hall gets dark so you can't see the next room build
         [SerializeField] private float _hallFogDensity = 0.17f;
-        // How quickly the darkness closes in and lifts again, per second.
+        // fog fade speed
         [SerializeField] private float _fogResponse = 2.5f;
 
         [Header("Chambers")]
         [SerializeField] private ChamberTemplate[] _chambers =
         {
-            // Plain rooms turn up now and then, as breathers between the showpieces.
+            // plain rooms as breathers between the cool ones
             new ChamberTemplate { Weight = 0.5f },
             new ChamberTemplate { Name = "Glow-worm Hall", Length = 34f, Size = new Vector2(6f, 9f), GlowWorms = 320,
                 Hint = new Color(0.3f, 1f, 0.85f) },
@@ -73,11 +71,10 @@ namespace HollowGlow
         [SerializeField] private Material _rootMaterial;
 
         [Header("Variety")]
-        // Each chamber stretches its template's size and length by up to this share either way.
+        // how much rooms can vary in size/length
         [SerializeField, Range(0, 0.6f)] private float _sizeVariation = 0.3f;
         [SerializeField, Range(0, 0.6f)] private float _lengthVariation = 0.3f;
-        // Each room rolls its rock character from these ranges: wall bump strength, crevice depth
-        // and alcove depth in metres. Halls get gentler crevices and no alcoves.
+        // rock roughness ranges per room (bumps, crevices, alcoves). halls stay gentler
         [SerializeField] private Vector2 _roughnessRange = new Vector2(0.6f, 1.8f);
         [SerializeField] private Vector2 _creviceRange = new Vector2(0.4f, 2f);
         [SerializeField] private Vector2 _alcoveRange = new Vector2(0f, 2.2f);
@@ -85,7 +82,7 @@ namespace HollowGlow
 
         [Header("Rock formations")]
         [SerializeField] private FormationSettings _formations = new FormationSettings();
-        // Models from the Cave Rocks pack, filled in by Hollow Glow > Rebuild Cave Scene.
+        // rock pack models, filled in by the rebuild menu
         [SerializeField] private RockKit _rockKit = new RockKit();
         [SerializeField] private Material _waterMaterial;
         [SerializeField] private Material _dropletMaterial;
@@ -110,12 +107,11 @@ namespace HollowGlow
         [SerializeField] private Color _sunColor = new Color(1f, 0.62f, 0.3f);
         [SerializeField] private float _sunIntensity = 3000f;
         [SerializeField] private float _sunHeight = 15f;
-        // Degrees above the horizon: low for a late-afternoon slant, high enough to reach the floor.
+        // sun angle, low for that late afternoon look
         [SerializeField, Range(35, 90)] private float _sunElevation = 52f;
         [SerializeField] private Color _skyFillColor = new Color(0.55f, 0.72f, 1f);
         [SerializeField] private float _skyFillIntensity = 900f;
-        // Soft light from all around while the player is in the sunlit main cave, as if the open sky were
-        // bouncing off every wall. It fades out a few metres into the first hall, back to the caves' darkness.
+        // fake sky bounce light in the main cave, fades out into the first hall
         [SerializeField] private Color _daylightAmbient = new Color(0.34f, 0.33f, 0.36f);
 
         [Header("Rock")]
@@ -125,7 +121,7 @@ namespace HollowGlow
         [Header("Player")]
         [SerializeField] private PlayerController _player;
 
-        // Where the next section starts, and which way it heads.
+        // where the next section starts + its direction
         private System.Random _rng;
         private Vector3 _cursor;
         private Vector3 _direction;
@@ -133,7 +129,7 @@ namespace HollowGlow
         private float _turnSign;
         private float _uvDistance;
 
-        // The newest hall, still pinched shut at its far end, and the spot inside it that opens it up.
+        // newest hall (still closed off) and the trigger that opens it
         private CaveSection _hall;
         private GameObject _hallPiece;
         private float _hallUvStart;
@@ -142,14 +138,14 @@ namespace HollowGlow
         private int _hallCount;
         private int _chamberCount;
         private int _lastTemplate = -1;
-        // The room the newest hall leads to, chosen when the hall is built so the hall can hint at it.
+        // next room type, picked early so the hall can hint at it
         private int _nextTemplate;
 
-        // Points along every hall, for working out how deep inside one the player is.
+        // points along each hall for checking how deep in you are
         private const int HallSamples = 24;
         private readonly List<Vector3[]> _hallPaths = new List<Vector3[]>();
         private float _roomFogDensity;
-        // Points along the main cave, for working out how close to the daylight the player is.
+        // points along the main cave for the daylight fade
         private Vector3[] _mainPath = new Vector3[0];
         private Color _caveAmbient;
         private bool _caveAmbientKnown;
@@ -186,7 +182,7 @@ namespace HollowGlow
 
             if (_player != null)
             {
-                // Unity recompiling mid-play wipes private fields; fall back to whatever the fog is now.
+                // recompiling mid play wipes fields, just use current fog
                 if (_roomFogDensity <= 0) _roomFogDensity = RenderSettings.fogDensity;
                 float target = Mathf.Lerp(_roomFogDensity, _hallFogDensity, HallDepth(_player.transform.position));
                 float ease = 1f - Mathf.Exp(-_fogResponse * Time.deltaTime);
@@ -202,7 +198,7 @@ namespace HollowGlow
             }
         }
 
-        // 1 anywhere in the main cave, fading to 0 between about 4 and 14 metres past its edge.
+        // 1 in the main cave, fades to 0 about 4-14m out
         private float Daylight(Vector3 position)
         {
             float nearest = float.MaxValue;
@@ -210,8 +206,7 @@ namespace HollowGlow
             return 1f - Mathf.SmoothStep(0, 1, Mathf.InverseLerp(_mainSize.x * 0.5f + 4f, _mainSize.x * 0.5f + 14f, nearest));
         }
 
-        // 0 out in a room, rising to 1 a few metres into a hall and falling back to 0 at its far end,
-        // so the darkness thickens as you go in and lifts as you come out.
+        // 0 in rooms, 1 a few metres into a hall, back to 0 at the end
         private float HallDepth(Vector3 position)
         {
             float nearest = Mathf.Max(_hallSize.x, _hallSize.y) * 2.5f;
@@ -230,7 +225,7 @@ namespace HollowGlow
             return depth;
         }
 
-        // The scene setup hands over the rock pack this way, since a nested list is fiddly to fill field by field.
+        // setup passes the rock pack in here, easier than filling it field by field
         public void UseRockKit(RockKit kit)
         {
             _rockKit = kit;
@@ -253,21 +248,21 @@ namespace HollowGlow
             _hallPaths.Clear();
             Clear();
 
-            // The main cave pinches shut behind you for now; the valley opening comes later.
+            // main cave closes off behind you for now
             CaveSection main = AddSection(4, _mainLength, _mainTurn, 0);
             main.StartSize = Vector2.one * 0.05f;
             main.PeakSize = _mainSize;
             main.EndSize = _hallSize;
             main.SkyOpening = _mainSkyOpening;
             main.GrassyFloor = true;
-            // Moss grows only where the sun reaches.
+            // moss only where the sun hits
             main.MossyWalls = true;
             RollCharacter(main);
             GameObject mainPiece = Spawn("Main Cave", main);
             _mainPath = new Vector3[HallSamples];
             for (int i = 0; i < HallSamples; i++) _mainPath[i] = main.FloorAt((float)i / (HallSamples - 1));
             if (_mainSkyOpening > 0) AddSunlight(mainPiece.transform, main);
-            // Nothing grows where the player appears.
+            // keep the spawn clear
             DressRoom(mainPiece.transform, main, main.FloorAt(0.5f), _mainCaveGrass);
 
             AddHall();
@@ -275,14 +270,13 @@ namespace HollowGlow
             if (_player != null && Application.isPlaying)
             {
                 SpawnPlayer(main);
-                // A lantern waits where the daylight ends, unless the player is already carrying one.
+                // lantern by the first hall unless you already have it
                 if (!Lantern.Carried) PlaceLantern(mainPiece.transform, main);
             }
             Debug.Log($"Hollow Glow cave generated with seed {seed}");
         }
 
-        // A narrow hall that narrows to a dead end, so there's never an open end to see out of.
-        // Walking into it opens the end and builds the chamber it leads to.
+        // narrow hall with a dead end so you never see out. walking in opens it and builds the next room
         private void AddHall()
         {
             _hall = AddSection(4, _hallLength, _hallTurn, _hallSlope);
@@ -302,8 +296,7 @@ namespace HollowGlow
             _hallPaths.Add(path);
         }
 
-        // Halls get a little character of their own: roots, a few glow-worms or crystals breaking through.
-        // A faint glow near the far end, in the colour of the room it leads to, hints at what's coming.
+        // halls get roots, worms or crystals + a hint light for the next room
         private void DressHall(Transform parent, CaveSection hall, ChamberTemplate next)
         {
             double roll = _rng.NextDouble();
@@ -325,7 +318,7 @@ namespace HollowGlow
             hint.shadows = LightShadows.None;
         }
 
-        // A random room type by weight, never the same one as the room just before.
+        // random room by weight, never the same one twice in a row
         private int PickTemplate(int avoid)
         {
             float total = 0;
@@ -343,7 +336,7 @@ namespace HollowGlow
             return pick;
         }
 
-        // Builds the room the newest hall was already pointing to.
+        // builds the room the hall was pointing to
         private void AddChamber()
         {
             _waitingAtHall = false;
@@ -361,21 +354,25 @@ namespace HollowGlow
             RollCharacter(chamber);
             GameObject piece = Spawn($"Chamber {++_chamberCount} - {template.Name}", chamber);
             if (template.SkyOpening > 0) AddSunlight(piece.transform, chamber);
-            // Formations first, so glow-worms can hang from the tips of stalactites too.
-            DressRoom(piece.transform, chamber);
+            // formations first so worms can hang off stalactites
+            List<PoolLife.Surface> water = DressRoom(piece.transform, chamber);
             if (template.GlowWorms > 0)
+            {
                 GlowWorms.Build(piece.transform, chamber, template.GlowWorms, _rock.FloorLevel, _glowWormMaterial, _glowMoteMaterial,
                     _glowWormLight, _rng);
+                // moss patch on the floor with worms that react to noise
+                GlowMoss.Build(piece.transform, chamber, water, _glowWormMaterial, _glowWormLight, _rng);
+            }
             if (template.Crystals > 0)
                 Crystals.Build(piece.transform, chamber, template.Crystals, 2.4f, _rock.FloorLevel, _crystalMaterial, _glowMoteMaterial,
                     template.Hint, true, _rng);
             AddHall();
         }
 
-        // Pools of water, then rocks on the floor that's left, then grass around both.
-        private void DressRoom(Transform parent, CaveSection room, Vector3? keepClear = null, int grass = 0)
+        // pools, then rocks, then grass
+        private List<PoolLife.Surface> DressRoom(Transform parent, CaveSection room, Vector3? keepClear = null, int grass = 0)
         {
-            // Pools first: they dig into the floor, and anything already standing there would be left floating.
+            // pools first, they dig into the floor and would leave stuff floating
             int pools = RockFormations.Roll(_formations.Pools, _rng);
             Pools.Build(parent, room, pools, _rock.FloorLevel, _waterMaterial, _dropletMaterial, _rng,
                 out List<PoolLife.Surface> water, keepClear);
@@ -386,18 +383,16 @@ namespace HollowGlow
                 Plants.Build(parent, room, _mainCaveFerns, _mainCaveFlowerPatches, _rock.FloorLevel, _grassMaterial, _petalMaterial,
                     water, _rng);
             }
+            return water;
         }
 
-        // Warm late-day sun pours in through the roof opening at an angle, from a spotlight far off along the sun's
-        // direction and aimed at the middle of the floor, and the sky's sun is moved to match. A wide,
-        // soft blue light from straight above fills the shadows the way open sky does. Both cast shadows,
-        // so the rock around the opening keeps the light out of everything else.
+        // sun spotlight angled through the sky hole + soft blue fill from above
+        // both cast shadows so the light stays in this room
         private void AddSunlight(Transform parent, CaveSection chamber)
         {
             Vector3 floor = chamber.FloorAt(0.5f);
             float ceiling = chamber.CeilingAt(0.5f, _rock.FloorLevel);
-            // The sun sits off one end of the room, so a low beam runs down the length of the roof opening
-            // instead of hitting its sides.
+            // sun at one end so the beam runs down the opening
             Vector3 along = chamber.FloorAt(0.7f) - chamber.FloorAt(0.3f);
             along.y = 0;
             along = along.normalized * (_rng.NextDouble() < 0.5 ? -1 : 1);
@@ -426,7 +421,7 @@ namespace HollowGlow
             light.shadows = LightShadows.Soft;
         }
 
-        // While playing, the sky gets its own copy of the material, so moving its sun never touches the asset.
+        // sky gets a copy of the material while playing so the asset doesn't change
         private void SetSkySun(Vector3 towardSun)
         {
             Material sky = RenderSettings.skybox;
@@ -439,7 +434,7 @@ namespace HollowGlow
             sky.SetVector(SunDirection, towardSun);
         }
 
-        // How this room's rock looks: smooth or jagged, cracked or not, with or without pockets.
+        // rolls how rough this room's rock is
         private void RollCharacter(CaveSection room)
         {
             room.Roughness = Roll(_roughnessRange);
@@ -449,11 +444,10 @@ namespace HollowGlow
 
         private float Roll(Vector2 range) => Lerp(range.x, range.y, _rng.NextDouble());
 
-        // A multiplier within the given share either side of 1.
+        // random multiplier around 1
         private float Vary(float share) => Lerp(1f - share, 1f + share, _rng.NextDouble());
 
-        // Lays down the floor points for a section, starting where the last one ended.
-        // Turns alternate left and right, so halls snake and you can't see far down them.
+        // floor points for a section, turns alternate so halls snake
         private CaveSection AddSection(int steps, float length, float maxTurn, float maxSlope)
         {
             var section = new CaveSection();
@@ -475,13 +469,13 @@ namespace HollowGlow
 
         private GameObject Spawn(string name, CaveSection section)
         {
-            // Section meshes are built in world space, so the object sits at the world origin.
+            // meshes are in world space so object stays at origin
             var piece = new GameObject(name);
             piece.transform.SetParent(transform, true);
             piece.AddComponent<MeshFilter>();
             var meshRenderer = piece.AddComponent<MeshRenderer>();
             meshRenderer.sharedMaterial = _rockMaterial;
-            // The faces point inward, so both sides must block light for the rock to stop the sun.
+            // faces point inward so both sides need to block light
             meshRenderer.shadowCastingMode = ShadowCastingMode.TwoSided;
             piece.AddComponent<MeshCollider>();
             SetMesh(piece, section.BuildMesh(_rock, ref _uvDistance));
@@ -501,7 +495,7 @@ namespace HollowGlow
             for (int i = transform.childCount - 1; i >= 0; i--)
             {
                 GameObject child = transform.GetChild(i).gameObject;
-                // Switched off first so its collider is gone before the new cave is probed.
+                // turn off first so its collider is gone before probing
                 child.SetActive(false);
                 if (child.TryGetComponent(out MeshFilter filter)) DestroyNow(filter.sharedMesh);
                 DestroyNow(child);
@@ -514,7 +508,7 @@ namespace HollowGlow
             else DestroyImmediate(target);
         }
 
-        // On the floor near the far end of the main cave, just before the first hall, a little to one side.
+        // lantern spot, near the end of the main cave, a bit to the side
         private void PlaceLantern(Transform parent, CaveSection main)
         {
             Vector3 spot = main.FloorAt(0.86f);
@@ -525,7 +519,7 @@ namespace HollowGlow
             Lantern.Create(parent, spot, _lanternMetal, _lanternFlame, _player);
         }
 
-        // Stand the player on the floor in the middle of the main cave, facing toward the hall.
+        // put the player in the middle of the main cave facing the hall
         private void SpawnPlayer(CaveSection main)
         {
             Physics.SyncTransforms();
