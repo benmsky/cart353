@@ -17,6 +17,8 @@ namespace HollowGlow.Editor
         private const string RockPath = "Assets/Materials/Cave Rock.mat";
         private const string SkyPath = "Assets/Materials/Sky.mat";
         private const string GlowWormPath = "Assets/Materials/Glow Worm.mat";
+        private const string GlowMotePath = "Assets/Materials/Glow Mote.mat";
+        private const string SoftDotPath = "Assets/Materials/Soft Dot.png";
         private const string WaterPath = "Assets/Materials/Water.mat";
         private const string DropletPath = "Assets/Materials/Droplet.mat";
         private const string RipplePath = "Assets/Materials/Water Ripples.png";
@@ -81,6 +83,7 @@ namespace HollowGlow.Editor
             settings.FindProperty("_player").objectReferenceValue = player;
             settings.FindProperty("_rockMaterial").objectReferenceValue = RockMaterial();
             settings.FindProperty("_glowWormMaterial").objectReferenceValue = GlowWormMaterial();
+            settings.FindProperty("_glowMoteMaterial").objectReferenceValue = GlowMoteMaterial();
             settings.FindProperty("_waterMaterial").objectReferenceValue = WaterMaterial();
             settings.FindProperty("_dropletMaterial").objectReferenceValue = DropletMaterial();
             settings.FindProperty("_grassMaterial").objectReferenceValue = GrassMaterial();
@@ -180,18 +183,73 @@ namespace HollowGlow.Editor
         }
 
         // Emission pushed well past white, so bloom picks it up.
+        // The glow-worm shader: unlit, brighter than white, swaying and twinkling. An older glow-worm
+        // material made with another shader is replaced; this one is reset to the shader's defaults.
         private static Material GlowWormMaterial()
         {
+            var shader = Shader.Find("Hollow Glow/Glow Worm");
             var material = AssetDatabase.LoadAssetAtPath<Material>(GlowWormPath);
-            if (material != null) return material;
+            if (material != null && material.shader == shader)
+            {
+                var defaults = new Material(shader);
+                material.CopyPropertiesFromMaterial(defaults);
+                Object.DestroyImmediate(defaults);
+                EditorUtility.SetDirty(material);
+                return material;
+            }
+            if (material != null) AssetDatabase.DeleteAsset(GlowWormPath);
             Directory.CreateDirectory(Path.GetDirectoryName(GlowWormPath));
-            material = new Material(Shader.Find("Universal Render Pipeline/Lit"));
-            material.SetColor("_BaseColor", new Color(0.05f, 0.2f, 0.18f));
-            material.EnableKeyword("_EMISSION");
-            material.SetColor("_EmissionColor", new Color(0.3f, 1f, 0.85f) * 4f);
-            material.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeEmissive;
+            material = new Material(shader);
             AssetDatabase.CreateAsset(material, GlowWormPath);
             return material;
+        }
+
+        // Drifting motes: URP's unlit particle shader, added on top so overlapping specks build up into a glow.
+        private static Material GlowMoteMaterial()
+        {
+            var material = AssetDatabase.LoadAssetAtPath<Material>(GlowMotePath);
+            if (material == null)
+            {
+                material = new Material(Shader.Find("Universal Render Pipeline/Particles/Unlit"));
+                AssetDatabase.CreateAsset(material, GlowMotePath);
+            }
+            material.SetTexture("_BaseMap", SoftDot());
+            material.SetColor("_BaseColor", new Color(1.6f, 1.6f, 1.6f, 1f));
+            material.SetFloat("_Surface", 1f);
+            material.SetFloat("_Blend", 2f);
+            material.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
+            material.SetFloat("_DstBlend", (float)BlendMode.One);
+            material.SetFloat("_ZWrite", 0f);
+            material.SetOverrideTag("RenderType", "Transparent");
+            material.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            material.EnableKeyword("_BLENDMODE_ADD");
+            material.renderQueue = (int)RenderQueue.Transparent;
+            EditorUtility.SetDirty(material);
+            return material;
+        }
+
+        // A round spot, solid in the middle and fading to nothing at the edge, for each mote.
+        private static Texture2D SoftDot()
+        {
+            var texture = AssetDatabase.LoadAssetAtPath<Texture2D>(SoftDotPath);
+            if (texture != null) return texture;
+            const int size = 64;
+            var image = new Texture2D(size, size, TextureFormat.RGBA32, false);
+            for (int y = 0; y < size; y++)
+            for (int x = 0; x < size; x++)
+            {
+                float distance = new Vector2(x - size / 2f + 0.5f, y - size / 2f + 0.5f).magnitude / (size / 2f);
+                float alpha = Mathf.Pow(Mathf.Clamp01(1f - distance), 2f);
+                image.SetPixel(x, y, new Color(1f, 1f, 1f, alpha));
+            }
+            File.WriteAllBytes(SoftDotPath, image.EncodeToPNG());
+            Object.DestroyImmediate(image);
+            AssetDatabase.ImportAsset(SoftDotPath);
+            var importer = (TextureImporter)AssetImporter.GetAtPath(SoftDotPath);
+            importer.alphaIsTransparency = true;
+            importer.wrapMode = TextureWrapMode.Clamp;
+            importer.SaveAndReimport();
+            return AssetDatabase.LoadAssetAtPath<Texture2D>(SoftDotPath);
         }
 
         // Dark, see-through water. It doesn't mirror the sky (that turned every pool blue); it reads by

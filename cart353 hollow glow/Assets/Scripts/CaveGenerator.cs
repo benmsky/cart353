@@ -55,7 +55,7 @@ namespace HollowGlow
         [SerializeField] private ChamberTemplate[] _chambers =
         {
             new ChamberTemplate(),
-            new ChamberTemplate { Name = "Glow-worm Hall", Length = 34f, Size = new Vector2(6f, 9f), GlowWorms = 150 },
+            new ChamberTemplate { Name = "Glow-worm Hall", Length = 34f, Size = new Vector2(6f, 9f), GlowWorms = 320 },
         };
 
         [Header("Variety")]
@@ -82,6 +82,7 @@ namespace HollowGlow
 
         [Header("Glow-worms")]
         [SerializeField] private Material _glowWormMaterial;
+        [SerializeField] private Material _glowMoteMaterial;
         [SerializeField] private Color _glowWormLight = new Color(0.3f, 1f, 0.85f);
 
         [Header("Sunlight")]
@@ -264,7 +265,8 @@ namespace HollowGlow
             // Formations first, so glow-worms can hang from the tips of stalactites too.
             DressRoom(piece.transform, chamber);
             if (template.GlowWorms > 0)
-                GlowWorms.Build(piece.transform, chamber, template.GlowWorms, _rock.FloorLevel, _glowWormMaterial, _glowWormLight, _rng);
+                GlowWorms.Build(piece.transform, chamber, template.GlowWorms, _rock.FloorLevel, _glowWormMaterial, _glowMoteMaterial,
+                    _glowWormLight, _rng);
             AddHall();
         }
 
