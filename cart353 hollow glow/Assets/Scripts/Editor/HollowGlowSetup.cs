@@ -21,6 +21,10 @@ namespace HollowGlow.Editor
         private const string DropletPath = "Assets/Materials/Droplet.mat";
         private const string RipplePath = "Assets/Materials/Water Ripples.png";
         private const string GrassPath = "Assets/Materials/Grass.mat";
+        private const string RockModelsPath = "Assets/Models/Cave Rocks";
+        private const string RockWallPath = "Assets/Textures/Rock Wall 02/rock_wall_02_";
+        private const string MarblePath = "Assets/Textures/Marble Rock 03/marble_rock_03_";
+        private const string SandRocksPath = "Assets/Textures/Coast Sand Rocks 02/coast_sand_rocks_02_";
         private const string GrassColourPath = "Assets/Materials/Grass Colour.png";
         private const string PostPath = "Assets/Settings/Cave Glow.asset";
 
@@ -81,6 +85,8 @@ namespace HollowGlow.Editor
             settings.FindProperty("_dropletMaterial").objectReferenceValue = DropletMaterial();
             settings.FindProperty("_grassMaterial").objectReferenceValue = GrassMaterial();
             settings.ApplyModifiedPropertiesWithoutUndo();
+            generator.UseRockKit(BuildRockKit());
+            EditorUtility.SetDirty(generator);
             generator.Generate();
 
             Directory.CreateDirectory(Path.GetDirectoryName(ScenePath));
@@ -339,16 +345,121 @@ namespace HollowGlow.Editor
             return AssetDatabase.LoadAssetAtPath<Texture2D>(GrassColourPath);
         }
 
+        // Stone from the Hollow Glow rock shader. Like the sky, it's reset to the shader's defaults on
+        // every rebuild, and an older rock material made with another shader is replaced.
+        // The Cave Rocks pack (Splanyic, CC-BY-4.0), sorted by what each piece is for.
+        private static RockKit BuildRockKit()
+        {
+            Material ground = PackMaterial("T_CaveSetGround");
+            Material top = PackMaterial("T_CaveSetTop");
+            Material wall01 = PackMaterial("T_CaveSetWall01");
+            Material wall02 = PackMaterial("T_CaveSetWall02");
+            return new RockKit
+            {
+                Boulders = new[] { Piece("CaveRock01", ground), Piece("CaveRock02", ground), Piece("CaveRock03", ground) },
+                Spikes = new[] { Piece("CaveRockSpear01", ground), Piece("CaveRockSpear03", ground), Piece("CaveRockSpear04", ground) },
+                Columns = new[] { Piece("CaveRockColumn", ground) },
+                Hanging = new[] { Piece("CaveTopSpears01", top), Piece("CaveTopSpears02", top) },
+                WallSlabs = new[]
+                {
+                    Piece("CaveWall01", wall01), Piece("CaveWall02", wall01), Piece("CaveWall03", wall01),
+                    Piece("CaveWallCorner01", wall02), Piece("CaveWallCorner02", wall02),
+                },
+            };
+        }
+
+        private static RockPiece Piece(string model, Material material)
+        {
+            string path = $"{RockModelsPath}/{model}.obj";
+            Mesh mesh = AssetDatabase.LoadAllAssetsAtPath(path).OfType<Mesh>().FirstOrDefault();
+            if (mesh == null) Debug.LogWarning("Hollow Glow: missing rock model " + path);
+            return new RockPiece { Mesh = mesh, Material = material };
+        }
+
+        // A lit material from one of the pack's texture sets: its colour map and its normal map.
+        private static Material PackMaterial(string name)
+        {
+            string path = $"{RockModelsPath}/{name}.mat";
+            var material = AssetDatabase.LoadAssetAtPath<Material>(path);
+            if (material == null)
+            {
+                material = new Material(Shader.Find("Universal Render Pipeline/Lit"));
+                AssetDatabase.CreateAsset(material, path);
+            }
+            material.SetTexture("_BaseMap", PackTexture($"{name}_baseColor.png", false));
+            material.SetColor("_BaseColor", Color.white);
+            material.SetTexture("_BumpMap", PackTexture($"{name}_normal.png", true));
+            material.EnableKeyword("_NORMALMAP");
+            material.SetFloat("_Smoothness", 0.2f);
+            EditorUtility.SetDirty(material);
+            return material;
+        }
+
+        // The pack's textures are 4K; 2K is plenty at cave distances and keeps memory down.
+        private static Texture2D PackTexture(string file, bool normalMap)
+        {
+            string path = $"{RockModelsPath}/Textures/{file}";
+            if (AssetImporter.GetAtPath(path) is TextureImporter importer)
+            {
+                bool changed = false;
+                if (normalMap && importer.textureType != TextureImporterType.NormalMap)
+                {
+                    importer.textureType = TextureImporterType.NormalMap;
+                    changed = true;
+                }
+                if (importer.maxTextureSize != 2048)
+                {
+                    importer.maxTextureSize = 2048;
+                    changed = true;
+                }
+                if (changed) importer.SaveAndReimport();
+            }
+            return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+        }
+
         private static Material RockMaterial()
         {
+            var shader = Shader.Find("Hollow Glow/Rock");
             var material = AssetDatabase.LoadAssetAtPath<Material>(RockPath);
-            if (material != null) return material;
-            Directory.CreateDirectory(Path.GetDirectoryName(RockPath));
-            material = new Material(Shader.Find("Universal Render Pipeline/Lit"));
-            material.SetColor("_BaseColor", new Color(0.32f, 0.3f, 0.28f));
-            material.SetFloat("_Smoothness", 0.15f);
-            AssetDatabase.CreateAsset(material, RockPath);
+            if (material != null && material.shader == shader)
+            {
+                var defaults = new Material(shader);
+                material.CopyPropertiesFromMaterial(defaults);
+                Object.DestroyImmediate(defaults);
+            }
+            else
+            {
+                if (material != null) AssetDatabase.DeleteAsset(RockPath);
+                Directory.CreateDirectory(Path.GetDirectoryName(RockPath));
+                material = new Material(shader);
+                AssetDatabase.CreateAsset(material, RockPath);
+            }
+            material.SetTexture("_BaseMap", RockTexture(RockWallPath + "diff_4k.jpg", TextureImporterType.Default, true));
+            material.SetTexture("_NormalMap", RockTexture(RockWallPath + "nor_gl_4k.exr", TextureImporterType.NormalMap, false));
+            material.SetTexture("_RoughnessMap", RockTexture(RockWallPath + "rough_4k.jpg", TextureImporterType.Default, false));
+            material.SetTexture("_SecondMap", RockTexture(MarblePath + "diff_4k.jpg", TextureImporterType.Default, true));
+            material.SetTexture("_SecondNormal", RockTexture(MarblePath + "nor_gl_4k.exr", TextureImporterType.NormalMap, false));
+            material.SetTexture("_SecondRoughness", RockTexture(MarblePath + "rough_4k.exr", TextureImporterType.Default, false));
+            material.SetTexture("_GroundMap", RockTexture(SandRocksPath + "diff_4k.jpg", TextureImporterType.Default, true));
+            material.SetTexture("_GroundNormal", RockTexture(SandRocksPath + "nor_gl_4k.exr", TextureImporterType.NormalMap, false));
+            material.SetTexture("_GroundRoughness", RockTexture(SandRocksPath + "rough_4k.exr", TextureImporterType.Default, false));
+            EditorUtility.SetDirty(material);
             return material;
+        }
+
+        // One of the Poly Haven rock maps (all CC0), capped at 2K and with the right colour space:
+        // only colour maps are sRGB.
+        private static Texture2D RockTexture(string path, TextureImporterType type, bool colour)
+        {
+            if (AssetImporter.GetAtPath(path) is TextureImporter importer
+                && (importer.textureType != type || importer.sRGBTexture != colour || importer.maxTextureSize != 2048))
+            {
+                importer.textureType = type;
+                importer.sRGBTexture = colour;
+                importer.maxTextureSize = 2048;
+                importer.SaveAndReimport();
+            }
+            return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
         }
     }
 }

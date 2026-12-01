@@ -33,6 +33,15 @@ namespace HollowGlow
         // 0 keeps the roof closed; higher cuts the opening further down the walls.
         public float SkyOpening;
 
+        // The rock's own character, strongest through the middle and fading out at both ends so every
+        // section still meets its neighbours on plain rock. Roughness multiplies the wall bumps; crevices
+        // are vertical cracks this deep (metres) into the walls; alcoves are rounded pockets this deep.
+        public float Roughness = 1f;
+        public float CreviceDepth;
+        public float AlcoveDepth;
+        // Sand-and-rocks ground with moss across the floor, fading out up the walls and toward both ends.
+        public bool GrassyFloor;
+
         private int Segments => Points.Count - 1;
 
         public Vector3 EndPoint => Points[Points.Count - 1];
@@ -47,6 +56,12 @@ namespace HollowGlow
             float shrink = Mathf.SmoothStep(0, 1, Mathf.Clamp01((1 - t) / Blend));
             Vector2 size = Vector2.Lerp(StartSize, PeakSize, grow);
             return Vector2.Lerp(EndSize, size, shrink);
+        }
+
+        // 0 at both ends, rising to 1 through the middle: how much of the section's own character shows.
+        private float CharacterAt(float t)
+        {
+            return Mathf.SmoothStep(0, 1, Mathf.Clamp01(t / Blend)) * Mathf.SmoothStep(0, 1, Mathf.Clamp01((1 - t) / Blend));
         }
 
         // Height of the rock above the floor at t, ignoring noise.
@@ -69,6 +84,9 @@ namespace HollowGlow
 
             var vertices = new Vector3[rings * ringVerts];
             var uvs = new Vector2[vertices.Length];
+            // Red is how open the rock is: 1 on plain rock, falling toward 0 deep in a crack, a pocket
+            // or a hollow. Green is how much of the floor is sand-and-rocks ground. The rock shader reads both.
+            var colors = new Color[vertices.Length];
             var cut = new float[vertices.Length]; // above 0 means the vertex is past the roof opening's edge
 
             Vector3 previousFloor = Sample(0);
@@ -85,6 +103,8 @@ namespace HollowGlow
                 Vector3 up = Vector3.Cross(tangent, right);
                 Vector2 size = SizeAt(t);
                 float openness = OpenAt(t);
+                float character = CharacterAt(t);
+                float roughnessScale = Mathf.Lerp(1f, Roughness, character);
                 // Lift the tube so its flattened floor sits on the path, letting tall rooms grow upward.
                 Vector3 centre = floor + up * rock.FloorLevel * size.y;
 
@@ -99,10 +119,19 @@ namespace HollowGlow
                     // Past that size, the extra reach gets broad, slow bulges instead.
                     float n = Noise(centre + offset, rock) - 0.5f;
                     float broad = Noise((centre + offset) * 0.3f, rock) - 0.5f;
-                    float roughness = isFloor ? rock.FloorRoughness : rock.WallRoughness;
+                    float roughness = isFloor ? rock.FloorRoughness : rock.WallRoughness * roughnessScale;
                     float reach = offset.magnitude;
                     float bump = 2f * roughness * (n * Mathf.Min(reach, rock.BumpReach) + broad * Mathf.Max(reach - rock.BumpReach, 0));
+                    float crack = 0, pocket = 0;
+                    if (!isFloor && character > 0)
+                    {
+                        crack = Crevice(centre + offset, rock) * character;
+                        pocket = Alcove(centre + offset, sin, rock) * character;
+                        bump += crack * CreviceDepth + pocket * AlcoveDepth;
+                    }
                     Vector3 point = centre + offset + offset / reach * bump;
+                    float cavity = crack * Mathf.Clamp01(CreviceDepth / 0.8f) + pocket * Mathf.Clamp01(AlcoveDepth / 1.5f) * 0.45f
+                        + Mathf.Max(-n, 0) * 0.5f;
 
                     // Flatten everything below the floor line so the bottom is walkable.
                     float height = Vector3.Dot(point - centre, up);
@@ -112,6 +141,8 @@ namespace HollowGlow
                     int index = r * ringVerts + v;
                     vertices[index] = point;
                     uvs[index] = new Vector2((float)v / ringVerts * 6f, uvDistance / 4f);
+                    float grass = GrassyFloor ? character * Mathf.SmoothStep(1, 0, Mathf.InverseLerp(-rock.FloorLevel - 0.05f, -rock.FloorLevel + 0.25f, sin)) : 0f;
+                    colors[index] = new Color(1f - Mathf.Clamp01(cavity), grass, 1f, 1f);
                     // Slow noise on the cut line gives the roof opening a ragged edge.
                     cut[index] = openness > 0 ? sin + broad * 0.8f - (1f - SkyOpening * openness) : -1f;
                 }
@@ -119,7 +150,7 @@ namespace HollowGlow
 
             // Wound so the faces point inward, toward a player standing inside the tube.
             // Each triangle is trimmed along the roof opening's edge, so the rim follows a smooth line.
-            var clipper = new RoofClipper(vertices, uvs, cut);
+            var clipper = new RoofClipper(vertices, uvs, colors, cut);
             for (int r = 0; r < rings - 1; r++)
             {
                 for (int v = 0; v < ringVerts; v++)
@@ -136,6 +167,7 @@ namespace HollowGlow
             var mesh = new Mesh { name = "Cave Section", indexFormat = IndexFormat.UInt32 };
             mesh.SetVertices(clipper.Vertices);
             mesh.SetUVs(0, clipper.Uvs);
+            mesh.SetColors(clipper.Colors);
             mesh.SetTriangles(clipper.Triangles, 0);
             mesh.RecalculateNormals();
             mesh.RecalculateBounds();
@@ -171,6 +203,25 @@ namespace HollowGlow
                 + 3f * (3f * p1 - p0 - 3f * p2 + p3) * t * t);
         }
 
+        // Sharp, mostly vertical cracks: noise stretched tall, folded so only a thin line along its
+        // middle value is pushed back into the rock.
+        private static float Crevice(Vector3 p, RockSettings rock)
+        {
+            // This noise bunches up around 0.5, so stretch it before folding or every wall is one big groove.
+            float n = Noise(new Vector3(p.x * 1.3f, p.y * 0.25f, p.z * 1.3f), rock);
+            float ridge = 1f - Mathf.Clamp01(Mathf.Abs(n - 0.5f) * 5f);
+            return Mathf.Pow(ridge, 3f);
+        }
+
+        // Big rounded pockets: wherever slow noise climbs past a threshold the wall bows out, mostly
+        // at standing height on the sides rather than in the roof.
+        private static float Alcove(Vector3 p, float sin, RockSettings rock)
+        {
+            float pocket = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(0.55f, 0.65f, Noise(p * 0.18f + Vector3.one * 50f, rock)));
+            float side = 1f - Mathf.Abs(sin);
+            return pocket * side * side;
+        }
+
         // Unity only has 2D Perlin noise, so average it across the three planes for a 3D version.
         // Sampled in world space, so two sections touching at the same spot get the same bumps.
         private static float Noise(Vector3 p, RockSettings rock)
@@ -194,14 +245,16 @@ namespace HollowGlow
     {
         public readonly List<Vector3> Vertices;
         public readonly List<Vector2> Uvs;
+        public readonly List<Color> Colors;
         public readonly List<int> Triangles = new List<int>();
         private readonly float[] _cut;
         private readonly Dictionary<long, int> _crossings = new Dictionary<long, int>();
 
-        public RoofClipper(Vector3[] vertices, Vector2[] uvs, float[] cut)
+        public RoofClipper(Vector3[] vertices, Vector2[] uvs, Color[] colors, float[] cut)
         {
             Vertices = new List<Vector3>(vertices);
             Uvs = new List<Vector2>(uvs);
+            Colors = new List<Color>(colors);
             _cut = cut;
         }
 
@@ -241,6 +294,7 @@ namespace HollowGlow
             index = Vertices.Count;
             Vertices.Add(Vector3.Lerp(Vertices[i], Vertices[j], f));
             Uvs.Add(Vector2.Lerp(Uvs[i], Uvs[j], f));
+            Colors.Add(Color.Lerp(Colors[i], Colors[j], f));
             _crossings.Add(key, index);
             return index;
         }

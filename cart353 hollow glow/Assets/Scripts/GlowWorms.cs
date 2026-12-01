@@ -55,18 +55,20 @@ namespace HollowGlow
             meshRenderer.sharedMaterial = material;
             meshRenderer.shadowCastingMode = ShadowCastingMode.Off;
 
-            // Bloom makes the worms look like they glow, but can't light the rock around them,
-            // so a few soft lights up near the ceiling wash the walls in their colour.
+            // Bloom makes the worms look like they glow, but can't light the rock around them, so a few
+            // soft lights wash the walls in a hint of their colour. They cast no shadows, so their reach
+            // is kept inside the hall, or the teal shines through the rock and floods the rooms beside it.
             for (int i = 0; i < 3; i++)
             {
                 float t = 0.3f + i * 0.2f;
+                float ceiling = chamber.CeilingAt(t, floorLevel);
                 var light = new GameObject("Worm Light").AddComponent<Light>();
                 light.transform.SetParent(worms.transform, false);
-                light.transform.position = chamber.FloorAt(t) + Vector3.up * chamber.CeilingAt(t, floorLevel) * 0.7f;
+                light.transform.position = chamber.FloorAt(t) + Vector3.up * ceiling * 0.5f;
                 light.type = LightType.Point;
-                light.color = lightColor;
-                light.intensity = 12f;
-                light.range = chamber.CeilingAt(t, floorLevel) * 1.5f;
+                light.color = Color.Lerp(Color.white, lightColor, 0.55f);
+                light.intensity = 4f;
+                light.range = Mathf.Max(chamber.SizeAt(t).x, ceiling * 0.5f) * 1.1f;
                 light.shadows = LightShadows.None;
             }
             return worms;

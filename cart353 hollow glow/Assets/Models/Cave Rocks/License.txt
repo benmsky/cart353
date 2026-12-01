@@ -1,0 +1,11 @@
+Model Information:
+* title:	Cave Rocks
+* source:	https://sketchfab.com/3d-models/cave-rocks-4101c07c6a754f85962c6b516af4713a
+* author:	Splanyic (https://sketchfab.com/splanyic)
+
+Model License:
+* license type:	CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+* requirements:	Author must be credited. Commercial use is allowed.
+
+If you use this 3D model in your project be sure to copy paste this credit wherever you share it:
+This work is based on "Cave Rocks" (https://sketchfab.com/3d-models/cave-rocks-4101c07c6a754f85962c6b516af4713a) by Splanyic (https://sketchfab.com/splanyic) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)

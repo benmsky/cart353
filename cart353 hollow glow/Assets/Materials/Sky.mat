@@ -37,7 +37,7 @@ Material:
     - _CloudShade: {r: 0.62, g: 0.56, b: 0.74, a: 1}
     - _HorizonColor: {r: 1, g: 0.7, b: 0.47999996, a: 1}
     - _SunColor: {r: 1, g: 0.72, b: 0.41999996, a: 1}
-    - _SunDirection: {r: 0.12551081, g: 0.7880107, b: 0.60273224, a: 0}
+    - _SunDirection: {r: -0.04742398, g: 0.7880107, b: 0.6138323, a: 0}
     - _ZenithColor: {r: 0.15999997, g: 0.35999998, b: 0.82, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1
