@@ -115,6 +115,11 @@ namespace HollowGlow
         [SerializeField] private float _skyFillIntensity = 900f;
         // fake sky bounce light in the main cave, fades out into the first hall
         [SerializeField] private Color _daylightAmbient = new Color(0.34f, 0.33f, 0.36f);
+        // night version of the spawn cave: every time it gets rebuilt it flips between day + night
+        [SerializeField] private Color _moonColor = new Color(0.55f, 0.66f, 1f);
+        [SerializeField] private float _moonStrength = 0.12f; // share of the sun's brightness
+        [SerializeField] private Color _nightFillColor = new Color(0.22f, 0.32f, 0.7f);
+        [SerializeField] private Color _nightAmbient = new Color(0.05f, 0.06f, 0.11f);
 
         [Header("Rock")]
         [SerializeField] private RockSettings _rock = new RockSettings();
@@ -171,6 +176,7 @@ namespace HollowGlow
         private Material _skyAsset;
         private CaveAmbience _ambience;
         private CaveMusic _music, _spawnMusic;
+        private bool _night;
 
         private void Awake()
         {
@@ -214,7 +220,7 @@ namespace HollowGlow
                     _caveAmbientKnown = true;
                 }
                 float daylight = Daylight(_player.transform.position);
-                Color ambient = Color.Lerp(_caveAmbient, _daylightAmbient, daylight);
+                Color ambient = Color.Lerp(_caveAmbient, _night ? _nightAmbient : _daylightAmbient, daylight);
                 RenderSettings.ambientLight = Color.Lerp(RenderSettings.ambientLight, ambient, ease);
 
                 // cave sound fades in as the daylight fades out
@@ -292,6 +298,7 @@ namespace HollowGlow
             _lastTemplate = -1;
             _hallPaths.Clear();
             _chain.Clear();
+            _night = false; // always starts in the day
             Clear();
 
             CaveSection main = AddSection(4, _mainLength, _mainTurn, 0);
@@ -356,6 +363,8 @@ namespace HollowGlow
             RemoveLink(0);
             float uv = _uvDistance; // don't mess up the texture run of the halls ahead
             CaveSection main = SectionEndingAt(end, direction, 4, _mainLength, _mainTurn);
+            // new spawn cave = day turns to night or night to day
+            _night = !_night;
             GameObject mainPiece = BuildMain(main);
             _uvDistance = uv;
             // lantern + pickaxe come back if you lost them in a deleted room
@@ -563,10 +572,11 @@ namespace HollowGlow
             Vector3 towardSun = along * Mathf.Cos(elevation) + Vector3.up * Mathf.Sin(elevation);
             float distance = (ceiling + _sunHeight) / Mathf.Sin(_sunElevation * Mathf.Deg2Rad);
 
-            AddSkyLight(parent, "Sunlight", floor + towardSun * distance, -towardSun,
-                _sunColor, _sunIntensity, 90f, distance * 1.6f);
+            // night: same beam but dim cool moonlight, deep blue fill
+            AddSkyLight(parent, _night ? "Moonlight" : "Sunlight", floor + towardSun * distance, -towardSun,
+                _night ? _moonColor : _sunColor, _sunIntensity * (_night ? _moonStrength : 1f), 90f, distance * 1.6f);
             AddSkyLight(parent, "Skylight", floor + Vector3.up * (ceiling + _sunHeight), Vector3.down,
-                _skyFillColor, _skyFillIntensity, 150f, (ceiling + _sunHeight) * 1.6f);
+                _night ? _nightFillColor : _skyFillColor, _skyFillIntensity * (_night ? 0.15f : 1f), 150f, (ceiling + _sunHeight) * 1.6f);
             SetSkySun(towardSun);
         }
 
@@ -593,6 +603,24 @@ namespace HollowGlow
             {
                 sky = new Material(sky) { name = "Sky (playing)" };
                 RenderSettings.skybox = sky;
+            }
+            if (Application.isPlaying && _skyAsset != null && sky != _skyAsset)
+            {
+                // day = the sky asset's own colours, night = swapped for a dark starry sky with a moon
+                sky.CopyPropertiesFromMaterial(_skyAsset);
+                if (_night)
+                {
+                    sky.SetColor("_ZenithColor", new Color(0.01f, 0.02f, 0.07f));
+                    sky.SetColor("_HorizonColor", new Color(0.12f, 0.08f, 0.2f));
+                    sky.SetColor("_SunColor", new Color(0.78f, 0.84f, 1f));
+                    sky.SetFloat("_SunSize", 0.0035f);
+                    sky.SetFloat("_SunIntensity", 3f);
+                    sky.SetFloat("_SunGlow", 0.25f);
+                    sky.SetColor("_CloudColor", new Color(0.22f, 0.24f, 0.33f));
+                    sky.SetColor("_CloudShade", new Color(0.07f, 0.07f, 0.12f));
+                    sky.SetFloat("_CloudCover", 0.3f);
+                }
+                sky.SetFloat("_Night", _night ? 1f : 0f);
             }
             sky.SetVector(SunDirection, towardSun);
         }
@@ -682,6 +710,7 @@ namespace HollowGlow
             ItemLook.Stem = _grassMaterial;
             ItemLook.Mote = _glowMoteMaterial;
             if (_player.GetComponent<Inventory>() == null) _player.gameObject.AddComponent<Inventory>();
+            if (_player.GetComponent<Footsteps>() == null) _player.gameObject.AddComponent<Footsteps>();
 
             Vector3 ahead = main.FloorAt(0.88f) - main.FloorAt(0.84f);
             Vector3 side = Vector3.Cross(Vector3.up, ahead).normalized;

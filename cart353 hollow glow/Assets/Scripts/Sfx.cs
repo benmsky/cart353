@@ -484,6 +484,126 @@ namespace HollowGlow
             return Clip("Bloom", data);
         }
 
+        // rock footsteps, a few variations, made once
+        private static AudioClip[] _rockSteps;
+
+        public static AudioClip[] RockSteps()
+        {
+            if (_rockSteps != null && _rockSteps[0] != null) return _rockSteps;
+            _rockSteps = new AudioClip[6];
+            for (int v = 0; v < _rockSteps.Length; v++) _rockSteps[v] = MakeRockStep(v);
+            return _rockSteps;
+        }
+
+        // boot on rock: dull thud + a scuff of grit + a couple of tiny pebble clicks
+        private static AudioClip MakeRockStep(int variant)
+        {
+            var rng = new System.Random(1100 + variant);
+            var data = new float[(int)(Rate * 0.28f)];
+            float thudHz = 95f + (float)rng.NextDouble() * 50f;
+            float low = 0, previous = 0, high = 0;
+            for (int i = 0; i < data.Length; i++)
+            {
+                float t = (float)i / Rate;
+                float thud = Mathf.Sin(t * Mathf.PI * 2f * thudHz) * Mathf.Exp(-t / 0.035f);
+                low += (Noise(rng) - low) * 0.08f;
+                float scuff = low * Mathf.Exp(-t / 0.06f) * 2.2f;
+                // gritty: high noise in random little grains
+                high = 0.6f * (high + Noise(rng) - previous);
+                previous = high;
+                float grit = high * Mathf.Exp(-t / 0.025f) * (rng.NextDouble() < 0.3 ? 1f : 0.25f);
+                data[i] = thud * 0.7f + scuff * 0.5f + grit * 0.35f;
+            }
+            for (int c = 0; c < 2 + rng.Next(2); c++)
+            {
+                int start = (int)((0.02f + (float)rng.NextDouble() * 0.12f) * Rate);
+                float hz = 2200f + (float)rng.NextDouble() * 2500f;
+                for (int i = start; i < Mathf.Min(data.Length, start + Rate / 40); i++)
+                    data[i] += Partial((float)(i - start) / Rate, hz, 0.006f) * 0.25f;
+            }
+            return Clip("Rock Step", data);
+        }
+
+        // cuts single footsteps out of a recording of someone walking: every sharp jump out of the background is a step
+        // keeps up to `max` of the clearest ones, each `length` seconds with a fade out
+        public static System.Collections.Generic.List<AudioClip> CutSteps(AudioClip recording, float length, int max)
+        {
+            var steps = new System.Collections.Generic.List<AudioClip>();
+            if (recording == null) return steps;
+            if (recording.loadState != AudioDataLoadState.Loaded) recording.LoadAudioData();
+            if (recording.loadState != AudioDataLoadState.Loaded) return steps;
+            int channels = recording.channels, rate = recording.frequency;
+            var raw = new float[recording.samples * channels];
+            if (!recording.GetData(raw, 0)) return steps;
+            var mono = new float[recording.samples];
+            for (int i = 0; i < mono.Length; i++)
+            {
+                float sum = 0;
+                for (int c = 0; c < channels; c++) sum += raw[i * channels + c];
+                mono[i] = sum / channels;
+            }
+
+            // loudness in 5ms steps + the background level (quiet fifth of the recording)
+            int window = rate / 200;
+            int frames = mono.Length / window;
+            if (frames < 40) return steps;
+            var level = new float[frames];
+            for (int f = 0; f < frames; f++)
+            {
+                float sum = 0;
+                for (int i = 0; i < window; i++)
+                {
+                    float v = mono[f * window + i];
+                    sum += v * v;
+                }
+                level[f] = Mathf.Sqrt(sum / window);
+            }
+            var sorted = (float[])level.Clone();
+            System.Array.Sort(sorted);
+            float floor = Mathf.Max(sorted[frames / 5], 1e-5f);
+
+            // peaks: loudest thing 60ms either side, well above the background, at least 200ms apart
+            int lengthFrames = (int)(length * 200f);
+            var peaks = new System.Collections.Generic.List<(int frame, float loud)>();
+            for (int f = 12; f < frames - lengthFrames; f++)
+            {
+                if (level[f] < floor * 4f) continue;
+                bool top = true;
+                for (int i = f - 12; i <= f + 12 && top; i++) if (level[i] > level[f]) top = false;
+                if (!top) continue;
+                if (peaks.Count > 0 && f - peaks[peaks.Count - 1].frame < 40) continue;
+                peaks.Add((f, level[f]));
+            }
+            peaks.Sort((a, b) => b.loud.CompareTo(a.loud));
+
+            for (int p = 0; p < Mathf.Min(max, peaks.Count); p++)
+            {
+                // back up to where it rises out of the background
+                int startFrame = peaks[p].frame;
+                while (startFrame > peaks[p].frame - 6 && startFrame > 0 && level[startFrame - 1] > floor * 2f) startFrame--;
+                int start = Mathf.Max(0, startFrame * window - rate / 200);
+                int count = Mathf.Min((int)(length * rate), mono.Length - start);
+                var data = new float[count];
+                System.Array.Copy(mono, start, data, 0, count);
+                int fadeIn = rate / 500;
+                for (int i = 0; i < Mathf.Min(fadeIn, count); i++) data[i] *= (float)i / fadeIn;
+                int fadeOut = (int)(count * 0.6f);
+                for (int i = fadeOut; i < count; i++)
+                {
+                    float k = 1f - (float)(i - fadeOut) / (count - fadeOut);
+                    data[i] *= k * k;
+                }
+                float peak = 0;
+                foreach (float d in data) peak = Mathf.Max(peak, Mathf.Abs(d));
+                if (peak > 0)
+                    for (int i = 0; i < count; i++) data[i] *= 0.9f / peak;
+                AudioClip clip = AudioClip.Create("Step", count, 1, rate, false);
+                clip.SetData(data, 0);
+                steps.Add(clip);
+            }
+            return steps;
+        }
+
         // bat chirp: 2-4 tiny pips, each a quick high sweep downward
         private static AudioClip MakeChirp(int variant)
         {

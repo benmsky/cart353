@@ -8,3 +8,5 @@ SpecialMusic.mp3 - "music to make your brain shut up" (first 15 min of the 62 mi
 CaveMusic.cs plays it very faintly (streamed) in glow-worm halls + crystal grottos.
 SpawnMusic.mp3 - "e n c h a n t e d // 2000's Nostalgia Ambient Music" (first 15 min of the 60 min file, cut at a frame boundary)
 CaveMusic.cs plays it faintly + softened (low-passed) in the sunlit spawn cave.
+Footsteps/Grass1-3.mp3 - "walk on grass" 1-3 by joentnt. Footsteps/Water.mp3 - "footsteps water 01" from freesound community. Footsteps.cs plays the grass ones as-is and cuts single steps out of the water one.
+Footsteps/Rock.mp3 - "walking on rocks 02" from freesound community. Footsteps.cs cuts single steps out of it.

@@ -1,6 +1,7 @@
 // sky through the roof: blue gradient, sun, drifting clouds
 // clouds projected on a flat layer so they thin toward the horizon
 // sun direction set from the sunlight at runtime
+// _Night 1 = stars come out + the sun becomes a mottled moon (colours get swapped from code)
 Shader "Hollow Glow/Sky"
 {
     Properties
@@ -18,6 +19,7 @@ Shader "Hollow Glow/Sky"
         _CloudScale ("Cloud Scale", Float) = 2.4
         _CloudSpeed ("Cloud Speed", Float) = 0.012
         _CloudSoftness ("Cloud Softness", Range(0.01, 0.4)) = 0.06
+        _Night ("Night", Range(0, 1)) = 0
     }
 
     SubShader
@@ -47,6 +49,7 @@ Shader "Hollow Glow/Sky"
                 float _CloudScale;
                 float _CloudSpeed;
                 float _CloudSoftness;
+                float _Night;
             CBUFFER_END
 
             struct Attributes
@@ -127,9 +130,22 @@ Shader "Hollow Glow/Sky"
                 float3 sky = lerp(_HorizonColor.rgb, _ZenithColor.rgb, pow(height, 0.55));
                 if (up < 0) sky = _HorizonColor.rgb * 0.8;
 
+                // night: tiny stars, each twinkling at its own speed, fading out near the horizon
+                if (_Night > 0.0 && up > 0.0)
+                {
+                    float3 grid = direction * 260.0;
+                    float pick = Hash(floor(grid));
+                    float isStar = step(0.9965, pick);
+                    float speck = saturate(1.0 - length(frac(grid) - 0.5) * 2.6);
+                    float twinkle = 0.55 + 0.45 * sin(_Time.y * (1.5 + pick * 4.0) + pick * 50.0);
+                    sky += isStar * speck * twinkle * _Night * 1.6 * saturate(up * 4.0);
+                }
+
                 // sun disk + halo + haze
                 float sunDot = dot(direction, sunDirection);
                 float disk = smoothstep(1.0 - _SunSize, 1.0 - _SunSize * 0.6, sunDot);
+                // moon: blotchy grey patches on the disk
+                disk *= lerp(1.0, 0.72 + 0.28 * Noise(direction * 900.0), _Night);
                 float halo = pow(saturate(sunDot), 400.0) * 1.2 + pow(saturate(sunDot), 32.0) * 0.25
                     + pow(saturate(sunDot), 4.0) * 0.18;
                 float3 sun = _SunColor.rgb * (disk * _SunIntensity + halo * _SunGlow);

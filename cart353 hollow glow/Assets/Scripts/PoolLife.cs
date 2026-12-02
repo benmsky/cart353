@@ -48,6 +48,20 @@ namespace HollowGlow
         private void OnEnable() => All.Add(this);
         private void OnDisable() => All.Remove(this);
 
+        // feet in a pool? (inside its edge, below the water line + a bit)
+        public static bool InWater(Vector3 feet)
+        {
+            foreach (PoolLife life in All)
+            {
+                if (life._surfaces == null) continue;
+                foreach (Surface pool in life._surfaces)
+                    if (new Vector2(feet.x - pool.Centre.x, feet.z - pool.Centre.z).magnitude < pool.Radius * 0.95f
+                        && feet.y < pool.Centre.y + 0.3f)
+                        return true;
+            }
+            return false;
+        }
+
         // looking down at a pool's surface within reach? (where the view hits the water's level, inside the pool)
         public static bool LookingAtWater(Vector3 eye, Vector3 aim, float reach)
         {
