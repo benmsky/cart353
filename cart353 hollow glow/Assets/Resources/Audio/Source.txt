@@ -2,3 +2,5 @@ CaveDrips.mp3 - "dripping water in cave" by solarmusic (file solarmusic-dripping
 Sfx.cs cuts a single drip + its echo out of it at runtime for the pool drops.
 CaveAmbience.mp3 - "quarry tunnel ambience 1 (large splash)" from freesound community (file freesound_community-quarry-tunnel-ambience-1-large-splash-16983.mp3)
 CaveAmbience.cs cleans it up at load (warmer EQ, softened splash, seamless loop) and loops it in the caves.
+BatSwarm.mp3 - "Bat Sound Effects 10 Minutes / Bats Swarm Sounds" (file Bat Sound Effects 10 Minutes  Bats Swarm Sounds (1).mp3)
+Bats.cs plays it (streamed, random start) following the flock when the bats wake.

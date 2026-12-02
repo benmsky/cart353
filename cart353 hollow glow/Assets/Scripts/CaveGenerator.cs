@@ -147,6 +147,9 @@ namespace HollowGlow
         private float _roomFogDensity;
         // points along the main cave for the daylight fade
         private Vector3[] _mainPath = new Vector3[0];
+        // flight line through the middle of every room/hall in build order, + the way out the sky hole. bats fly it backwards
+        private readonly List<Vector3[]> _flight = new List<Vector3[]>();
+        private Vector3 _skyExit;
         private Color _caveAmbient;
         private bool _caveAmbientKnown;
 
@@ -252,6 +255,7 @@ namespace HollowGlow
             _chamberCount = 0;
             _lastTemplate = -1;
             _hallPaths.Clear();
+            _flight.Clear();
             Clear();
 
             // main cave closes off behind you for now
@@ -267,6 +271,9 @@ namespace HollowGlow
             GameObject mainPiece = Spawn("Main Cave", main);
             _mainPath = new Vector3[HallSamples];
             for (int i = 0; i < HallSamples; i++) _mainPath[i] = main.FloorAt((float)i / (HallSamples - 1));
+            // bats only need the back half of the main cave, they leave out the sky hole in the middle
+            _flight.Add(FlightLine(main, 0.5f, 1f));
+            _skyExit = main.FloorAt(0.5f) + Vector3.up * (main.CeilingAt(0.5f, _rock.FloorLevel) + 30f);
             if (_mainSkyOpening > 0) AddSunlight(mainPiece.transform, main);
             // keep the spawn clear
             DressRoom(mainPiece.transform, main, main.FloorAt(0.5f), _mainCaveGrass);
@@ -300,6 +307,31 @@ namespace HollowGlow
             var path = new Vector3[HallSamples];
             for (int i = 0; i < HallSamples; i++) path[i] = _hall.FloorAt((float)i / (HallSamples - 1));
             _hallPaths.Add(path);
+            _flight.Add(FlightLine(_hall, 0f, 1f));
+        }
+
+        // points through the middle of a section, halfway up, from t = from to t = to
+        private Vector3[] FlightLine(CaveSection section, float from, float to)
+        {
+            const int samples = 10;
+            var line = new Vector3[samples];
+            for (int i = 0; i < samples; i++)
+            {
+                float t = Mathf.Lerp(from, to, (float)i / (samples - 1));
+                line[i] = section.FloorAt(t) + Vector3.up * section.CeilingAt(t, _rock.FloorLevel) * 0.5f;
+            }
+            return line;
+        }
+
+        // everything built so far, backwards (newest room first), then up out the sky hole
+        private Vector3[] BatRoute()
+        {
+            var route = new List<Vector3>();
+            for (int i = _flight.Count - 1; i >= 0; i--)
+                for (int j = _flight[i].Length - 1; j >= 0; j--)
+                    route.Add(_flight[i][j]);
+            route.Add(_skyExit);
+            return route.ToArray();
         }
 
         // halls get roots, worms or crystals + a hint light for the next room
@@ -359,6 +391,7 @@ namespace HollowGlow
             chamber.SkyOpening = template.SkyOpening;
             RollCharacter(chamber);
             GameObject piece = Spawn($"Chamber {++_chamberCount} - {template.Name}", chamber);
+            _flight.Add(FlightLine(chamber, 0f, 1f));
             if (template.SkyOpening > 0) AddSunlight(piece.transform, chamber);
             // formations first so worms can hang off stalactites
             List<PoolLife.Surface> water = DressRoom(piece.transform, chamber);
@@ -372,6 +405,9 @@ namespace HollowGlow
             if (template.Crystals > 0)
                 Crystals.Build(piece.transform, chamber, template.Crystals, 2.4f, _rock.FloorLevel, _crystalMaterial, _glowMoteMaterial,
                     template.Hint, true, _rng);
+            // plain rooms get sleeping bats
+            if (template.GlowWorms == 0 && template.Crystals == 0 && template.SkyOpening <= 0)
+                Bats.Build(piece.transform, chamber, BatRoute(), _rng);
             AddHall();
         }
 

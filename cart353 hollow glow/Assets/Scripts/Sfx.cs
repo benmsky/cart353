@@ -8,7 +8,7 @@ namespace HollowGlow
     public static class Sfx
     {
         private const int Rate = 44100;
-        private static AudioClip[] _swing, _clink, _chip, _tap, _shatter, _tink;
+        private static AudioClip[] _swing, _clink, _chip, _tap, _shatter, _tink, _chirp;
         private static System.Random _rng = new System.Random();
         private static AudioClip _drip;
         private static bool _dripFound;
@@ -22,6 +22,7 @@ namespace HollowGlow
             Pick(ref _tap, 3, MakeTap);
             Pick(ref _shatter, 2, MakeShatter);
             Pick(ref _tink, 3, MakeTink);
+            Pick(ref _chirp, 5, MakeChirp);
             DripClip();
         }
 
@@ -204,6 +205,7 @@ namespace HollowGlow
         public static void Tap(Vector3 at) => Play(Pick(ref _tap, 3, MakeTap), at, 0.45f);
         public static void Shatter(Vector3 at) => Play(Pick(ref _shatter, 2, MakeShatter), at, 0.9f);
         public static void Tink(Vector3 at) => Play(Pick(ref _tink, 3, MakeTink), at, 0.4f);
+        public static void Chirp(Vector3 at, float volume) => Play(Pick(ref _chirp, 5, MakeChirp), at, volume, 0.95f);
 
         // random variation, makes the set on first use
         private static AudioClip Pick(ref AudioClip[] set, int count, System.Func<int, AudioClip> make)
@@ -345,6 +347,34 @@ namespace HollowGlow
                           + Noise(rng) * Mathf.Exp(-t / 0.003f) * 0.35f;
             }
             return Clip("Tink", data);
+        }
+
+        // bat chirp: 2-4 tiny pips, each a quick high sweep downward
+        private static AudioClip MakeChirp(int variant)
+        {
+            var rng = new System.Random(700 + variant);
+            int pips = 2 + rng.Next(3);
+            float gap = 0.045f + (float)rng.NextDouble() * 0.04f;
+            float pipLength = 0.022f + (float)rng.NextDouble() * 0.012f;
+            float length = pips * gap + 0.05f;
+            var data = new float[(int)(Rate * length)];
+            for (int p = 0; p < pips; p++)
+            {
+                float top = 8500f + (float)rng.NextDouble() * 2500f;
+                float bottom = top * (0.5f + (float)rng.NextDouble() * 0.15f);
+                int start = (int)(p * gap * Rate);
+                int count = (int)(pipLength * Rate);
+                float phase = 0;
+                for (int i = 0; i < count && start + i < data.Length; i++)
+                {
+                    float k = (float)i / count;
+                    float hz = Mathf.Lerp(top, bottom, k);
+                    phase += hz / Rate * Mathf.PI * 2f;
+                    float shape = Mathf.Sin(k * Mathf.PI);
+                    data[start + i] += (Mathf.Sin(phase) + 0.3f * Mathf.Sin(phase * 2f)) * shape * shape * (1f - p * 0.15f);
+                }
+            }
+            return Clip("Chirp", data);
         }
 
         // glass bell: partial ratios that aren't whole numbers, high ones die faster
