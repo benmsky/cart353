@@ -31,6 +31,21 @@ namespace HollowGlow
         {
             Instance = this;
             _view = GetComponentInChildren<Camera>();
+            // cave echo on every sound, follows the player around
+            var echo = gameObject.AddComponent<AudioReverbZone>();
+            echo.reverbPreset = AudioReverbPreset.Cave;
+            echo.minDistance = 50f;
+            echo.maxDistance = 60f;
+
+            // all the slow drawing + sound making happens now, while the cave's loading anyway,
+            // instead of freezing the game the moment you pick something up
+            LanternHands.Prewarm();
+            PickaxeHands.Prewarm();
+            ShardHands.Prewarm();
+            Sfx.Warm();
+            ItemIcons.For(Item.Lantern);
+            ItemIcons.For(Item.Pickaxe);
+            ItemIcons.For(Item.Shard);
         }
 
         private void OnDestroy()

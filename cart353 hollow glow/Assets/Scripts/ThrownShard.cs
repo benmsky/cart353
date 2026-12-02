@@ -91,6 +91,7 @@ namespace HollowGlow
             transform.SetParent(collision.transform, true);
             _size = transform.localScale; // parent might be scaled, so measure again for the shrink
             Noise.Make(point, 0.35f);
+            Sfx.Tink(point);
             collision.collider.GetComponentInParent<IShardTarget>()?.Pierced(this, point);
         }
 

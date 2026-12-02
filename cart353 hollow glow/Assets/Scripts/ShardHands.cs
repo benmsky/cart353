@@ -31,20 +31,24 @@ namespace HollowGlow
         private int _step = -1;
         private float _stepTime;
 
+        // draws all the frames up front (called while the cave loads so picking it up doesn't freeze)
+        public static void Prewarm()
+        {
+            if (_litCache != null && _litCache[0] != null) return;
+            _litCache = new Texture2D[Poses.Length];
+            _darkCache = new Texture2D[Poses.Length];
+            for (int f = 0; f < Poses.Length; f++)
+            {
+                _litCache[f] = ShardArt.Draw(Poses[f].fist, Poses[f].angle, Poses[f].holding, true);
+                _darkCache[f] = ShardArt.Draw(Poses[f].fist, Poses[f].angle, Poses[f].holding, false);
+            }
+        }
+
         public void Setup(Transform player)
         {
             _player = player;
             _lastPosition = player.position;
-            if (_litCache == null || _litCache[0] == null)
-            {
-                _litCache = new Texture2D[Poses.Length];
-                _darkCache = new Texture2D[Poses.Length];
-                for (int f = 0; f < Poses.Length; f++)
-                {
-                    _litCache[f] = ShardArt.Draw(Poses[f].fist, Poses[f].angle, Poses[f].holding, true);
-                    _darkCache[f] = ShardArt.Draw(Poses[f].fist, Poses[f].angle, Poses[f].holding, false);
-                }
-            }
+            Prewarm();
             _litFrames = _litCache;
             _darkFrames = _darkCache;
         }

@@ -152,6 +152,7 @@ namespace HollowGlow
 
         private static readonly int SunDirection = Shader.PropertyToID("_SunDirection");
         private Material _skyAsset;
+        private CaveAmbience _ambience;
 
         private void Awake()
         {
@@ -193,8 +194,13 @@ namespace HollowGlow
                     _caveAmbient = RenderSettings.ambientLight;
                     _caveAmbientKnown = true;
                 }
-                Color ambient = Color.Lerp(_caveAmbient, _daylightAmbient, Daylight(_player.transform.position));
+                float daylight = Daylight(_player.transform.position);
+                Color ambient = Color.Lerp(_caveAmbient, _daylightAmbient, daylight);
                 RenderSettings.ambientLight = Color.Lerp(RenderSettings.ambientLight, ambient, ease);
+
+                // cave sound fades in as the daylight fades out
+                if (_ambience == null) _ambience = gameObject.AddComponent<CaveAmbience>();
+                _ambience.Depth = 1f - daylight;
             }
         }
 

@@ -26,6 +26,14 @@ namespace HollowGlow
         private float _raised;
         private bool _left;
 
+        // draws all the frames up front (called while the cave loads so picking it up doesn't freeze)
+        public static void Prewarm()
+        {
+            if (_cache != null && _cache[0] != null) return;
+            _cache = new Texture2D[Frames];
+            for (int f = 0; f < Frames; f++) _cache[f] = HandArt.Draw(f);
+        }
+
         public void Setup(Light light, Transform player, bool leftHand)
         {
             _left = leftHand;
@@ -33,11 +41,7 @@ namespace HollowGlow
             _baseIntensity = light.intensity;
             _player = player;
             _lastPosition = player.position;
-            if (_cache == null || _cache[0] == null)
-            {
-                _cache = new Texture2D[Frames];
-                for (int f = 0; f < Frames; f++) _cache[f] = HandArt.Draw(f);
-            }
+            Prewarm();
             _frames = _cache;
         }
 

@@ -1,0 +1,4 @@
+CaveDrips.mp3 - "dripping water in cave" by solarmusic (file solarmusic-dripping-water-in-cave-114694.mp3)
+Sfx.cs cuts a single drip + its echo out of it at runtime for the pool drops.
+CaveAmbience.mp3 - "quarry tunnel ambience 1 (large splash)" from freesound community (file freesound_community-quarry-tunnel-ambience-1-large-splash-16983.mp3)
+CaveAmbience.cs cleans it up at load (warmer EQ, softened splash, seamless loop) and loops it in the caves.

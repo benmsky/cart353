@@ -144,6 +144,8 @@ namespace HollowGlow
             {
                 droplet.Busy = false;
                 droplet.Object.SetActive(false);
+                // plip, right as it touches the water
+                Sfx.Drip(droplet.Spot.Water);
                 return;
             }
             body.position = position;

@@ -1,0 +1,375 @@
+using UnityEngine;
+
+namespace HollowGlow
+{
+    // mining sounds, all made in code from sine waves + noise
+    // a few variations of each, made once the first time they're needed
+    // + the water drip, cut out of a real cave recording (Resources/Audio/CaveDrips)
+    public static class Sfx
+    {
+        private const int Rate = 44100;
+        private static AudioClip[] _swing, _clink, _chip, _tap, _shatter, _tink;
+        private static System.Random _rng = new System.Random();
+        private static AudioClip _drip;
+        private static bool _dripFound;
+
+        // make everything up front so the first shatter doesn't hitch
+        public static void Warm()
+        {
+            Pick(ref _swing, 3, MakeSwing);
+            Pick(ref _clink, 4, MakeClink);
+            Pick(ref _chip, 4, MakeChip);
+            Pick(ref _tap, 3, MakeTap);
+            Pick(ref _shatter, 2, MakeShatter);
+            Pick(ref _tink, 3, MakeTink);
+            DripClip();
+        }
+
+        // drop landing in a pool. the clip already has the cave's echo in it, so skip our reverb
+        public static void Drip(Vector3 at)
+        {
+            AudioClip clip = DripClip();
+            if (clip == null) return;
+            var go = new GameObject("Sound Drip");
+            go.transform.position = at;
+            var source = go.AddComponent<AudioSource>();
+            source.clip = clip;
+            source.volume = Random.Range(0.55f, 0.85f);
+            source.pitch = Random.Range(0.94f, 1.06f);
+            source.spatialBlend = 1f;
+            source.minDistance = 1.5f;
+            source.maxDistance = 25f;
+            source.rolloffMode = AudioRolloffMode.Linear;
+            source.bypassReverbZones = true;
+            source.Play();
+            Object.Destroy(go, clip.length / source.pitch + 0.1f);
+        }
+
+        // finds the cleanest single drip in the recording and cuts it out with its echo tail
+        private static AudioClip DripClip()
+        {
+            if (_dripFound) return _drip;
+            var recording = Resources.Load<AudioClip>("Audio/CaveDrips");
+            if (recording == null)
+            {
+                _dripFound = true;
+                return null;
+            }
+            if (recording.loadState != AudioDataLoadState.Loaded)
+            {
+                recording.LoadAudioData();
+                if (recording.loadState != AudioDataLoadState.Loaded) return null; // still loading, try next drop
+            }
+            _dripFound = true;
+
+            // down to mono
+            int channels = recording.channels;
+            var raw = new float[recording.samples * channels];
+            if (!recording.GetData(raw, 0)) return null;
+            var mono = new float[recording.samples];
+            for (int i = 0; i < mono.Length; i++)
+            {
+                float sum = 0;
+                for (int c = 0; c < channels; c++) sum += raw[i * channels + c];
+                mono[i] = sum / channels;
+            }
+            _drip = CutDrip(mono, recording.frequency);
+            return _drip;
+        }
+
+        // loudness in 5ms steps, overall + just the high end (sample to sample change ~ crude high pass)
+        // a real drip = sharp high plip that dies fast. background hiss (the "fan") just sits there, so it loses
+        private static AudioClip CutDrip(float[] mono, int rate)
+        {
+            int window = rate / 200;
+            int frames = mono.Length / window;
+            if (frames < 100) return null;
+            var level = new float[frames];
+            var bite = new float[frames];
+            for (int f = 0; f < frames; f++)
+            {
+                float sum = 0, high = 0;
+                for (int i = 0; i < window; i++)
+                {
+                    int s = f * window + i;
+                    float v = mono[s];
+                    float d = s > 0 ? v - mono[s - 1] : 0;
+                    sum += v * v;
+                    high += d * d;
+                }
+                level[f] = Mathf.Sqrt(sum / window);
+                bite[f] = Mathf.Sqrt(high / window);
+            }
+
+            // background level = quiet end of the recording (20th percentile)
+            var sorted = (float[])level.Clone();
+            System.Array.Sort(sorted);
+            float floor = Mathf.Max(sorted[frames / 5], 1e-5f);
+            var sortedBite = (float[])bite.Clone();
+            System.Array.Sort(sortedBite);
+            float biteFloor = Mathf.Max(sortedBite[frames / 5], 1e-6f);
+
+            const int tailFrames = 320; // 1.6s
+            int best = -1;
+            float bestScore = 0;
+            int lastPeak = -1000;
+            // backup if nothing passes every check: just the sharpest fast-dying peak
+            int loose = -1;
+            float looseScore = 0;
+            for (int f = 20; f < frames - tailFrames; f++)
+            {
+                // a peak: louder than everything 100ms either side, and way above the hiss
+                if (level[f] < floor * 8f) continue;
+                bool peak = true;
+                for (int i = Mathf.Max(0, f - 20); i <= Mathf.Min(frames - 1, f + 20) && peak; i++)
+                    if (level[i] > level[f]) peak = false;
+                if (!peak) continue;
+
+                // how fast it hit: from quiet to peak in under ~15ms
+                float before = 0;
+                for (int i = f - 20; i < f - 3; i++) before += level[i];
+                before /= 17f;
+                float attack = level[f] / (before + floor);
+                // how fast it dies: 100ms later it should be way down
+                float decay = level[f] / (level[Mathf.Min(frames - 1, f + 20)] + floor * 0.5f);
+                // how much high end at the hit compared to the hiss
+                float sharp = bite[f] / biteFloor;
+                // nothing else loud while its echo rings out
+                bool clean = true;
+                for (int i = f + 25; i < f + tailFrames && clean; i++)
+                    if (level[i] > level[f] * 0.45f) clean = false;
+                float rough = attack * decay * Mathf.Sqrt(sharp);
+                if (rough > looseScore)
+                {
+                    looseScore = rough;
+                    loose = f;
+                }
+                if (attack < 3f || decay < 2.5f || !clean) continue;
+
+                float score = attack * decay * Mathf.Sqrt(sharp) * (level[f] / floor);
+                if (f - lastPeak > 20 && score > bestScore)
+                {
+                    bestScore = score;
+                    best = f;
+                }
+                lastPeak = f;
+            }
+            if (best < 0) best = loose;
+            if (best < 0) return null;
+
+            // back up to where the hit starts rising out of the hiss
+            int startFrame = best;
+            while (startFrame > best - 6 && level[startFrame - 1] > floor * 2f) startFrame--;
+            int start = Mathf.Max(0, startFrame * window - rate / 200);
+            int length = Mathf.Min(tailFrames * window, mono.Length - start);
+            var data = new float[length];
+            System.Array.Copy(mono, start, data, 0, length);
+
+            // hiss gate: anything near the background level gets pulled down to silence,
+            // the drip + the louder echoes stay. smoothed so it doesn't chatter
+            float gain = 0;
+            float follow = 0;
+            float attackRate = 1f - Mathf.Exp(-1f / (rate * 0.001f));
+            float releaseRate = 1f - Mathf.Exp(-1f / (rate * 0.08f));
+            for (int i = 0; i < length; i++)
+            {
+                float a = Mathf.Abs(data[i]);
+                follow += (a - follow) * (a > follow ? attackRate : 1f - Mathf.Exp(-1f / (rate * 0.02f)));
+                float open = Mathf.Clamp01((follow - floor * 2.5f) / (floor * 6f));
+                gain += (open - gain) * (open > gain ? attackRate : releaseRate);
+                data[i] *= gain;
+            }
+
+            // quick fade in, smooth fade out over the echo
+            int fadeIn = rate / 400;
+            for (int i = 0; i < Mathf.Min(fadeIn, length); i++) data[i] *= (float)i / fadeIn;
+            int fadeOutStart = (int)(length * 0.5f);
+            for (int i = fadeOutStart; i < length; i++)
+            {
+                float k = 1f - (float)(i - fadeOutStart) / (length - fadeOutStart);
+                data[i] *= k * k;
+            }
+            float max = 0;
+            foreach (float d in data) max = Mathf.Max(max, Mathf.Abs(d));
+            if (max > 0)
+                for (int i = 0; i < length; i++) data[i] *= 0.9f / max;
+            AudioClip clip = AudioClip.Create("Drip", length, 1, rate, false);
+            clip.SetData(data, 0);
+            return clip;
+        }
+
+        public static void Swing(Vector3 at) => Play(Pick(ref _swing, 3, MakeSwing), at, 0.35f, 0.2f);
+        public static void Clink(Vector3 at) => Play(Pick(ref _clink, 4, MakeClink), at, 0.55f);
+        public static void Chip(Vector3 at) => Play(Pick(ref _chip, 4, MakeChip), at, 0.7f);
+        public static void Tap(Vector3 at) => Play(Pick(ref _tap, 3, MakeTap), at, 0.45f);
+        public static void Shatter(Vector3 at) => Play(Pick(ref _shatter, 2, MakeShatter), at, 0.9f);
+        public static void Tink(Vector3 at) => Play(Pick(ref _tink, 3, MakeTink), at, 0.4f);
+
+        // random variation, makes the set on first use
+        private static AudioClip Pick(ref AudioClip[] set, int count, System.Func<int, AudioClip> make)
+        {
+            if (set == null || set[0] == null)
+            {
+                set = new AudioClip[count];
+                for (int i = 0; i < count; i++) set[i] = make(i);
+            }
+            return set[_rng.Next(set.Length)];
+        }
+
+        // one shot sound in the world, slightly random pitch so repeats don't sound copy pasted
+        private static void Play(AudioClip clip, Vector3 at, float volume, float spatial = 0.85f)
+        {
+            var go = new GameObject("Sound " + clip.name);
+            go.transform.position = at;
+            var source = go.AddComponent<AudioSource>();
+            source.clip = clip;
+            source.volume = volume;
+            source.pitch = Random.Range(0.93f, 1.07f);
+            source.spatialBlend = spatial;
+            source.minDistance = 2f;
+            source.maxDistance = 35f;
+            source.rolloffMode = AudioRolloffMode.Linear;
+            source.Play();
+            Object.Destroy(go, clip.length / source.pitch + 0.1f);
+        }
+
+        // whoosh: noise through a filter that opens then closes, swelling in and out
+        private static AudioClip MakeSwing(int variant)
+        {
+            float length = 0.28f + variant * 0.03f;
+            var data = new float[(int)(Rate * length)];
+            var rng = new System.Random(100 + variant);
+            float low = 0;
+            for (int i = 0; i < data.Length; i++)
+            {
+                float t = (float)i / data.Length;
+                float cutoff = Mathf.Lerp(0.02f, 0.18f, Mathf.Sin(t * Mathf.PI)); // filter sweep
+                low += (Noise(rng) - low) * cutoff;
+                data[i] = low * Mathf.Pow(Mathf.Sin(t * Mathf.PI), 2f) * 1.6f;
+            }
+            return Clip("Swing", data);
+        }
+
+        // pick on rock: short metallic ring + a dull thud + a click
+        private static AudioClip MakeClink(int variant)
+        {
+            float length = 0.35f;
+            var data = new float[(int)(Rate * length)];
+            var rng = new System.Random(200 + variant);
+            float baseHz = 820f + variant * 90f;
+            for (int i = 0; i < data.Length; i++)
+            {
+                float t = (float)i / Rate;
+                float ring = Partial(t, baseHz, 0.06f) + 0.6f * Partial(t, baseHz * 2.76f, 0.04f) + 0.35f * Partial(t, baseHz * 5.4f, 0.025f);
+                float thud = Mathf.Sin(t * 2f * Mathf.PI * 110f) * Mathf.Exp(-t / 0.05f);
+                float click = Noise(rng) * Mathf.Exp(-t / 0.004f);
+                data[i] = ring * 0.4f + thud * 0.5f + click * 0.6f;
+            }
+            return Clip("Clink", data);
+        }
+
+        // glassy chime: out of tune partials (that's what makes it sound like glass), bright click at the start
+        private static AudioClip MakeChip(int variant)
+        {
+            float length = 0.9f;
+            var data = new float[(int)(Rate * length)];
+            var rng = new System.Random(300 + variant);
+            float baseHz = 1700f + variant * 260f;
+            for (int i = 0; i < data.Length; i++)
+            {
+                float t = (float)i / Rate;
+                data[i] = Chime(t, baseHz) * 0.5f + Noise(rng) * Mathf.Exp(-t / 0.006f) * 0.5f;
+            }
+            return Clip("Chip", data);
+        }
+
+        // hitting an already broken stump: lower, shorter, duller chime
+        private static AudioClip MakeTap(int variant)
+        {
+            float length = 0.4f;
+            var data = new float[(int)(Rate * length)];
+            var rng = new System.Random(400 + variant);
+            float baseHz = 1100f + variant * 150f;
+            for (int i = 0; i < data.Length; i++)
+            {
+                float t = (float)i / Rate;
+                data[i] = (Partial(t, baseHz, 0.09f) + 0.4f * Partial(t, baseHz * 2.32f, 0.05f)) * 0.45f
+                          + Noise(rng) * Mathf.Exp(-t / 0.005f) * 0.4f;
+            }
+            return Clip("Tap", data);
+        }
+
+        // whole cluster breaking: a dozen chimes tumbling over each other + crunch + low thump
+        private static AudioClip MakeShatter(int variant)
+        {
+            float length = 1.6f;
+            var data = new float[(int)(Rate * length)];
+            var rng = new System.Random(500 + variant);
+            int chimes = 12;
+            var starts = new float[chimes];
+            var pitches = new float[chimes];
+            var loud = new float[chimes];
+            for (int c = 0; c < chimes; c++)
+            {
+                // most right at the start, a few trickling after like falling bits
+                starts[c] = Mathf.Pow((float)rng.NextDouble(), 2f) * 0.45f;
+                pitches[c] = Mathf.Lerp(1400f, 3600f, (float)rng.NextDouble());
+                loud[c] = Mathf.Lerp(0.25f, 0.6f, (float)rng.NextDouble());
+            }
+            float low = 0;
+            for (int i = 0; i < data.Length; i++)
+            {
+                float t = (float)i / Rate;
+                float sum = 0;
+                for (int c = 0; c < chimes; c++)
+                    if (t >= starts[c]) sum += Chime(t - starts[c], pitches[c]) * loud[c];
+                low += (Noise(rng) - low) * 0.25f;
+                float crunch = low * Mathf.Exp(-t / 0.09f) * 1.4f;
+                float thump = Mathf.Sin(t * 2f * Mathf.PI * 70f) * Mathf.Exp(-t / 0.12f);
+                data[i] = sum * 0.35f + crunch * 0.5f + thump * 0.45f;
+            }
+            return Clip("Shatter", data);
+        }
+
+        // thrown shard sticking in: tiny high glass tink
+        private static AudioClip MakeTink(int variant)
+        {
+            float length = 0.35f;
+            var data = new float[(int)(Rate * length)];
+            var rng = new System.Random(600 + variant);
+            float baseHz = 2800f + variant * 400f;
+            for (int i = 0; i < data.Length; i++)
+            {
+                float t = (float)i / Rate;
+                data[i] = (Partial(t, baseHz, 0.07f) + 0.5f * Partial(t, baseHz * 2.32f, 0.04f)) * 0.4f
+                          + Noise(rng) * Mathf.Exp(-t / 0.003f) * 0.35f;
+            }
+            return Clip("Tink", data);
+        }
+
+        // glass bell: partial ratios that aren't whole numbers, high ones die faster
+        private static float Chime(float t, float baseHz) =>
+            Partial(t, baseHz, 0.35f) + 0.6f * Partial(t, baseHz * 2.32f, 0.22f) + 0.4f * Partial(t, baseHz * 4.25f, 0.12f)
+            + 0.25f * Partial(t, baseHz * 6.63f, 0.07f);
+
+        // one sine that dies away
+        private static float Partial(float t, float hz, float decay) => Mathf.Sin(t * 2f * Mathf.PI * hz) * Mathf.Exp(-t / decay);
+
+        private static float Noise(System.Random rng) => (float)rng.NextDouble() * 2f - 1f;
+
+        private static AudioClip Clip(string name, float[] data)
+        {
+            // keep it from clipping
+            float peak = 0;
+            foreach (float d in data) peak = Mathf.Max(peak, Mathf.Abs(d));
+            if (peak > 0.95f)
+                for (int i = 0; i < data.Length; i++) data[i] *= 0.95f / peak;
+            // tiny fade at the end so it doesn't pop
+            int fade = Mathf.Min(400, data.Length);
+            for (int i = 0; i < fade; i++) data[data.Length - 1 - i] *= (float)i / fade;
+            AudioClip clip = AudioClip.Create(name, data.Length, 1, Rate, false);
+            clip.SetData(data, 0);
+            return clip;
+        }
+    }
+}

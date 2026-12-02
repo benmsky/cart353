@@ -37,22 +37,29 @@ namespace HollowGlow
         private float _bobAmount;
         private float _raised;
         private int _swingStep = -1;
+        private Target _target;
+        private float _glow;
+        private static Texture2D _ring, _haze;
         private float _swingTime;
+
+        // draws all the frames up front (called while the cave loads so picking it up doesn't freeze)
+        public static void Prewarm()
+        {
+            if (_litCache != null && _litCache[0] != null) return;
+            _litCache = new Texture2D[Poses.Length];
+            _darkCache = new Texture2D[Poses.Length];
+            for (int f = 0; f < Poses.Length; f++)
+            {
+                _litCache[f] = PickaxeArt.Draw(Poses[f].fist, Poses[f].angle, true);
+                _darkCache[f] = PickaxeArt.Draw(Poses[f].fist, Poses[f].angle, false);
+            }
+        }
 
         public void Setup(Transform player)
         {
             _player = player;
             _lastPosition = player.position;
-            if (_litCache == null || _litCache[0] == null)
-            {
-                _litCache = new Texture2D[Poses.Length];
-                _darkCache = new Texture2D[Poses.Length];
-                for (int f = 0; f < Poses.Length; f++)
-                {
-                    _litCache[f] = PickaxeArt.Draw(Poses[f].fist, Poses[f].angle, true);
-                    _darkCache[f] = PickaxeArt.Draw(Poses[f].fist, Poses[f].angle, false);
-                }
-            }
+            Prewarm();
             _litFrames = _litCache;
             _darkFrames = _darkCache;
         }
@@ -69,12 +76,17 @@ namespace HollowGlow
             _bobAmount = Mathf.Lerp(_bobAmount, Mathf.Clamp01(speed / 3.5f), 1f - Mathf.Exp(-8f * Time.deltaTime));
             _raised = Mathf.Min(_raised + Time.deltaTime / RaiseTime, 1f);
 
+            // reticle: what would a swing hit right now
+            _target = Look(out _, out _);
+            _glow = Mathf.MoveTowards(_glow, _target == Target.Crystal ? 1f : 0f, Time.deltaTime * 8f);
+
             // click to swing, only once the cursor's locked (that first click just locks it)
             bool click = Mouse.current != null && Mouse.current.leftButton.wasPressedThisFrame && Cursor.lockState == CursorLockMode.Locked;
             if (click && _swingStep < 0 && _raised >= 1f)
             {
                 _swingStep = 0;
                 _swingTime = 0;
+                Sfx.Swing(transform.position + transform.forward * 0.5f);
             }
             if (_swingStep < 0) return;
             _swingTime += Time.deltaTime;
@@ -90,9 +102,12 @@ namespace HollowGlow
         private const float Reach = 3f;
         private const float AimHelp = 30f; // degrees off the crosshair a crystal can be and still get hit
 
-        // what the pick lands on: crystals break, anything else just makes noise
+        // what a swing right now would land on
+        private enum Target { Nothing, Rock, Stump, Crystal }
+
         // forgiving on purpose: fat ray first, then the closest whole crystal near the crosshair
-        private void Strike()
+        // used by the swing and every frame by the reticle so they always agree
+        private Target Look(out CrystalCluster cluster, out Vector3 point)
         {
             Vector3 eye = transform.position;
             Vector3 aim = transform.forward;
@@ -100,24 +115,37 @@ namespace HollowGlow
             // 1. fat ray straight ahead
             bool hitSomething = Physics.SphereCast(eye, 0.3f, aim, out RaycastHit hit, Reach, Physics.DefaultRaycastLayers,
                 QueryTriggerInteraction.Ignore);
-            CrystalCluster cluster = hitSomething ? hit.collider.GetComponentInParent<CrystalCluster>() : null;
-            if (cluster != null && !cluster.Broken)
-            {
-                cluster.Hit(hit.point, aim);
-                return;
-            }
+            cluster = hitSomething ? hit.collider.GetComponentInParent<CrystalCluster>() : null;
+            point = hit.point;
+            if (cluster != null && !cluster.Broken) return Target.Crystal;
 
             // 2. didn't land square on a crystal, look for one just off the crosshair
-            if (FindCrystal(eye, aim, out CrystalCluster nearby, out Vector3 point))
+            if (FindCrystal(eye, aim, out CrystalCluster nearby, out Vector3 nearbyPoint))
             {
-                nearby.Hit(point, aim);
-                return;
+                cluster = nearby;
+                point = nearbyPoint;
+                return Target.Crystal;
             }
 
             // 3. stumps, rock, whatever else
-            if (!hitSomething) return;
-            if (cluster != null) cluster.Hit(hit.point, aim);
-            else Noise.Make(hit.point, 0.45f);
+            if (!hitSomething) return Target.Nothing;
+            return cluster != null ? Target.Stump : Target.Rock;
+        }
+
+        // crystals break, anything else just makes noise
+        private void Strike()
+        {
+            switch (Look(out CrystalCluster cluster, out Vector3 point))
+            {
+                case Target.Crystal:
+                case Target.Stump:
+                    cluster.Hit(point, transform.forward);
+                    break;
+                case Target.Rock:
+                    Noise.Make(point, 0.45f);
+                    Sfx.Clink(point);
+                    break;
+            }
         }
 
         // whole crystal cluster in reach, closest to where you're looking, with nothing solid in the way
@@ -169,6 +197,60 @@ namespace HollowGlow
             float y = Mathf.Round((Screen.height - Height * pixel + 3f * pixel + bobY + raise * Height * pixel) / pixel) * pixel;
             Texture2D[] frames = Inventory.LanternInLeftHand ? _litFrames : _darkFrames;
             GUI.DrawTexture(new Rect(x, y, Width * pixel, Height * pixel), frames[Frame()]);
+            DrawReticle();
+        }
+
+        // ring in the middle of the screen: faint = nothing in reach, white = rock/stump, glowing violet = crystal
+        private void DrawReticle()
+        {
+            if (_ring == null) MakeReticle();
+            var centre = new Vector2(Screen.width * 0.5f, Screen.height * 0.5f);
+            float size = Mathf.Round(Screen.height * 0.028f * (1f + 0.25f * _glow));
+            var violet = new Color(0.85f, 0.6f, 1f);
+
+            // soft pulsing glow behind it when a crystal's in reach
+            if (_glow > 0.01f)
+            {
+                float pulse = 0.75f + 0.25f * Mathf.Sin(Time.time * 7f);
+                float glowSize = size * 3.2f;
+                Color haze = violet;
+                haze.a = 0.55f * _glow * pulse;
+                GUI.DrawTexture(new Rect(centre.x - glowSize * 0.5f, centre.y - glowSize * 0.5f, glowSize, glowSize), _haze,
+                    ScaleMode.StretchToFill, true, 0, haze, 0, 0);
+            }
+
+            Color ring = _target == Target.Nothing ? new Color(1f, 1f, 1f, 0.3f) : Color.white;
+            ring = Color.Lerp(ring, violet, _glow);
+            GUI.DrawTexture(new Rect(Mathf.Round(centre.x - size * 0.5f), Mathf.Round(centre.y - size * 0.5f), size, size), _ring,
+                ScaleMode.StretchToFill, true, 0, ring, 0, 0);
+        }
+
+        // pixel ring with a dot in the middle + a soft round haze, made once
+        private static void MakeReticle()
+        {
+            const int ringSize = 15;
+            _ring = new Texture2D(ringSize, ringSize, TextureFormat.RGBA32, false) { filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
+            for (int y = 0; y < ringSize; y++)
+            for (int x = 0; x < ringSize; x++)
+            {
+                float d = Vector2.Distance(new Vector2(x, y), new Vector2(7, 7));
+                bool on = Mathf.Abs(d - 5.5f) < 0.75f || d < 1f;
+                // dark edge around the white so it shows on bright crystals too
+                bool edge = !on && (Mathf.Abs(d - 5.5f) < 1.6f || d < 1.9f);
+                _ring.SetPixel(x, y, on ? Color.white : edge ? new Color(0, 0, 0, 0.6f) : Color.clear);
+            }
+            _ring.Apply();
+
+            const int hazeSize = 32;
+            _haze = new Texture2D(hazeSize, hazeSize, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp };
+            for (int y = 0; y < hazeSize; y++)
+            for (int x = 0; x < hazeSize; x++)
+            {
+                float d = Vector2.Distance(new Vector2(x + 0.5f, y + 0.5f), new Vector2(16, 16)) / 16f;
+                float a = Mathf.Pow(Mathf.Clamp01(1f - d), 2f);
+                _haze.SetPixel(x, y, new Color(1, 1, 1, a));
+            }
+            _haze.Apply();
         }
 
         // draws one pose, x right y up. the hand part is shared with the shard hand

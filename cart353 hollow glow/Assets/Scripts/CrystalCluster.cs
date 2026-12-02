@@ -33,8 +33,8 @@ namespace HollowGlow
         public bool Broken => _broken;
         private System.Random _rng;
 
-        // bigger clusters take more hits
-        private int HitsNeeded => Mathf.Clamp(Mathf.RoundToInt(Size), 1, 3);
+        // small hall ones (under 1m) break in one, grotto ones take 5-8 depending on size
+        private int HitsNeeded => Size < 1f ? 1 : Mathf.Clamp(3 + Mathf.RoundToInt(Size * 2f), 3, 8);
 
         public void Hit(Vector3 point, Vector3 swing)
         {
@@ -43,6 +43,7 @@ namespace HollowGlow
             {
                 // just tapping stumps
                 Noise.Make(point, 0.5f);
+                Sfx.Tap(point);
                 return;
             }
             _hits++;
@@ -52,6 +53,7 @@ namespace HollowGlow
                 return;
             }
             Noise.Make(point, 0.8f);
+            Sfx.Chip(point);
             // a few chips + a shake
             for (int i = 0; i < 4; i++) SpawnShard(point - swing * 0.1f, -swing, Mathf.Lerp(0.05f, 0.12f, (float)_rng.NextDouble()), 2.5f);
             Dust(point, 15);
@@ -64,6 +66,7 @@ namespace HollowGlow
         {
             _broken = true;
             Noise.Make(point, 1f);
+            Sfx.Shatter(point);
             // shards go straight into your inventory, bigger clusters give more
             Inventory.Instance?.Add(Item.Shard, Mathf.Clamp(Pieces.Count / 3, 2, 8));
             int count = Mathf.Min(Pieces.Count, 30);
