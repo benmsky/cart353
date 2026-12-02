@@ -29,6 +29,8 @@ namespace HollowGlow
 
         private int _hits;
         private bool _broken;
+
+        public bool Broken => _broken;
         private System.Random _rng;
 
         // bigger clusters take more hits

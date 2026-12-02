@@ -87,13 +87,70 @@ namespace HollowGlow
             }
         }
 
+        private const float Reach = 3f;
+        private const float AimHelp = 30f; // degrees off the crosshair a crystal can be and still get hit
+
         // what the pick lands on: crystals break, anything else just makes noise
+        // forgiving on purpose: fat ray first, then the closest whole crystal near the crosshair
         private void Strike()
         {
-            if (!Physics.Raycast(transform.position, transform.forward, out RaycastHit hit, 2.8f)) return;
-            var cluster = hit.collider.GetComponentInParent<CrystalCluster>();
-            if (cluster != null) cluster.Hit(hit.point, transform.forward);
+            Vector3 eye = transform.position;
+            Vector3 aim = transform.forward;
+
+            // 1. fat ray straight ahead
+            bool hitSomething = Physics.SphereCast(eye, 0.3f, aim, out RaycastHit hit, Reach, Physics.DefaultRaycastLayers,
+                QueryTriggerInteraction.Ignore);
+            CrystalCluster cluster = hitSomething ? hit.collider.GetComponentInParent<CrystalCluster>() : null;
+            if (cluster != null && !cluster.Broken)
+            {
+                cluster.Hit(hit.point, aim);
+                return;
+            }
+
+            // 2. didn't land square on a crystal, look for one just off the crosshair
+            if (FindCrystal(eye, aim, out CrystalCluster nearby, out Vector3 point))
+            {
+                nearby.Hit(point, aim);
+                return;
+            }
+
+            // 3. stumps, rock, whatever else
+            if (!hitSomething) return;
+            if (cluster != null) cluster.Hit(hit.point, aim);
             else Noise.Make(hit.point, 0.45f);
+        }
+
+        // whole crystal cluster in reach, closest to where you're looking, with nothing solid in the way
+        private static bool FindCrystal(Vector3 eye, Vector3 aim, out CrystalCluster best, out Vector3 point)
+        {
+            best = null;
+            point = Vector3.zero;
+            float bestAngle = AimHelp;
+            Collider[] near = Physics.OverlapSphere(eye + aim * Reach * 0.5f, Reach * 0.65f, Physics.DefaultRaycastLayers,
+                QueryTriggerInteraction.Ignore);
+            foreach (Collider collider in near)
+            {
+                var cluster = collider.GetComponentInParent<CrystalCluster>();
+                if (cluster == null || cluster.Broken || cluster.Pieces == null) continue;
+                foreach (CrystalPiece piece in cluster.Pieces)
+                {
+                    // aim at the middle of each crystal
+                    Vector3 target = piece.Root + piece.Grow * piece.Length * 0.5f;
+                    Vector3 toTarget = target - eye;
+                    float distance = toTarget.magnitude;
+                    if (distance > Reach + piece.Length * 0.5f) continue;
+                    float angle = Vector3.Angle(aim, toTarget);
+                    if (angle >= bestAngle) continue;
+                    // rock in the way? (hitting the crystal itself first is fine)
+                    if (Physics.Raycast(eye, toTarget / distance, out RaycastHit blocker, distance - 0.2f, Physics.DefaultRaycastLayers,
+                            QueryTriggerInteraction.Ignore) && blocker.collider.GetComponentInParent<CrystalCluster>() != cluster)
+                        continue;
+                    bestAngle = angle;
+                    best = cluster;
+                    point = target;
+                }
+            }
+            return best != null;
         }
 
         private int Frame() => _swingStep < 0 ? 0 : Swing[_swingStep].frame;
