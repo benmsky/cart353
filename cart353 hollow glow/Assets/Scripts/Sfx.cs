@@ -8,7 +8,8 @@ namespace HollowGlow
     public static class Sfx
     {
         private const int Rate = 44100;
-        private static AudioClip[] _swing, _clink, _chip, _tap, _shatter, _tink, _chirp;
+        private static AudioClip[] _swing, _clink, _chip, _tap, _shatter, _tink, _chirp, _fill, _grow, _bloom;
+        private static AudioClip _pour;
         private static System.Random _rng = new System.Random();
         private static AudioClip _drip;
         private static bool _dripFound;
@@ -23,6 +24,10 @@ namespace HollowGlow
             Pick(ref _shatter, 2, MakeShatter);
             Pick(ref _tink, 3, MakeTink);
             Pick(ref _chirp, 5, MakeChirp);
+            Pick(ref _fill, 2, MakeFill);
+            Pick(ref _grow, 3, MakeGrow);
+            Pick(ref _bloom, 1, MakeBloom);
+            PourLoop();
             DripClip();
         }
 
@@ -205,6 +210,48 @@ namespace HollowGlow
         public static void Tap(Vector3 at) => Play(Pick(ref _tap, 3, MakeTap), at, 0.45f);
         public static void Shatter(Vector3 at) => Play(Pick(ref _shatter, 2, MakeShatter), at, 0.9f);
         public static void Tink(Vector3 at) => Play(Pick(ref _tink, 3, MakeTink), at, 0.4f);
+        public static void Fill(Vector3 at) => Play(Pick(ref _fill, 2, MakeFill), at, 0.6f, 0.3f);
+        public static void Grow(Vector3 at) => Play(Pick(ref _grow, 3, MakeGrow), at, 0.5f);
+        public static void Bloom(Vector3 at) => Play(Pick(ref _bloom, 1, MakeBloom), at, 0.7f);
+
+        // looping trickle for the watering can, the can hand plays it on its own source
+        public static AudioClip PourLoop()
+        {
+            if (_pour != null) return _pour;
+            const float length = 2f;
+            var data = new float[(int)(Rate * length)];
+            var rng = new System.Random(800);
+            float low = 0, high = 0, previous = 0;
+            for (int i = 0; i < data.Length; i++)
+            {
+                float t = (float)i / Rate;
+                // band passed noise = running water
+                low += (Noise(rng) - low) * 0.35f;
+                high = 0.97f * (high + low - previous);
+                previous = low;
+                // little bubbly wobble on top, whole number of cycles so it loops clean
+                float wobble = 0.75f + 0.15f * Mathf.Sin(t * Mathf.PI * 2f * 7f) + 0.1f * Mathf.Sin(t * Mathf.PI * 2f * 13f);
+                data[i] = high * wobble;
+            }
+            // crossfade the last 0.2s into the start so the loop has no click
+            int blend = Rate / 5;
+            for (int i = 0; i < blend; i++)
+            {
+                float k = (float)i / blend;
+                data[i] = data[i] * k + data[data.Length - blend + i] * (1f - k);
+            }
+            var trimmed = new float[data.Length - blend];
+            System.Array.Copy(data, trimmed, trimmed.Length);
+            // not through Clip(), its end fade would put a gap in the loop
+            float peak = 0;
+            foreach (float d in trimmed) peak = Mathf.Max(peak, Mathf.Abs(d));
+            if (peak > 0)
+                for (int i = 0; i < trimmed.Length; i++) trimmed[i] *= 0.9f / peak;
+            _pour = AudioClip.Create("Pour", trimmed.Length, 1, Rate, false);
+            _pour.SetData(trimmed, 0);
+            return _pour;
+        }
+
         public static void Chirp(Vector3 at, float volume) => Play(Pick(ref _chirp, 5, MakeChirp), at, volume, 0.95f);
 
         // random variation, makes the set on first use
@@ -347,6 +394,73 @@ namespace HollowGlow
                           + Noise(rng) * Mathf.Exp(-t / 0.003f) * 0.35f;
             }
             return Clip("Tink", data);
+        }
+
+        // scooping water: a few glugs, each a bubble popping up in pitch
+        private static AudioClip MakeFill(int variant)
+        {
+            var rng = new System.Random(900 + variant);
+            float length = 0.7f;
+            var data = new float[(int)(Rate * length)];
+            for (int g = 0; g < 4; g++)
+            {
+                int start = (int)((0.04f + g * 0.13f + (float)rng.NextDouble() * 0.03f) * Rate);
+                float from = 180f + (float)rng.NextDouble() * 80f;
+                float to = from * 2.4f;
+                int count = (int)(0.09f * Rate);
+                float phase = 0;
+                for (int i = 0; i < count && start + i < data.Length; i++)
+                {
+                    float k = (float)i / count;
+                    phase += Mathf.Lerp(from, to, k * k) / Rate * Mathf.PI * 2f;
+                    data[start + i] += Mathf.Sin(phase) * Mathf.Sin(k * Mathf.PI) * (1f - g * 0.15f);
+                }
+            }
+            return Clip("Fill", data);
+        }
+
+        // flower grows a step: soft three note rising chime
+        private static AudioClip MakeGrow(int variant)
+        {
+            float[] notes = variant == 0 ? new[] { 523f, 659f, 784f } : variant == 1 ? new[] { 587f, 740f, 880f } : new[] { 494f, 622f, 740f };
+            var data = new float[(int)(Rate * 1.4f)];
+            for (int n = 0; n < notes.Length; n++)
+            {
+                int start = (int)(n * 0.12f * Rate);
+                for (int i = start; i < data.Length; i++)
+                {
+                    float t = (float)(i - start) / Rate;
+                    data[i] += (Partial(t, notes[n], 0.5f) + 0.3f * Partial(t, notes[n] * 2f, 0.3f)) * 0.3f;
+                }
+            }
+            return Clip("Grow", data);
+        }
+
+        // full bloom: a shimmering chord + sparkly high pips
+        private static AudioClip MakeBloom(int variant)
+        {
+            var data = new float[(int)(Rate * 2.4f)];
+            var rng = new System.Random(1000 + variant);
+            float[] chord = { 392f, 494f, 587f, 784f, 988f };
+            for (int i = 0; i < data.Length; i++)
+            {
+                float t = (float)i / Rate;
+                float sum = 0;
+                for (int n = 0; n < chord.Length; n++)
+                {
+                    float start = n * 0.06f;
+                    if (t >= start) sum += Chime(t - start, chord[n]) * 0.25f;
+                }
+                data[i] = sum;
+            }
+            for (int s = 0; s < 10; s++)
+            {
+                int start = (int)((0.2f + (float)rng.NextDouble() * 1.2f) * Rate);
+                float hz = 2500f + (float)rng.NextDouble() * 2500f;
+                for (int i = start; i < Mathf.Min(data.Length, start + Rate / 3); i++)
+                    data[i] += Partial((float)(i - start) / Rate, hz, 0.06f) * 0.15f;
+            }
+            return Clip("Bloom", data);
         }
 
         // bat chirp: 2-4 tiny pips, each a quick high sweep downward

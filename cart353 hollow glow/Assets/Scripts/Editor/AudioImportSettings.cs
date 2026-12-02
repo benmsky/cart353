@@ -3,25 +3,32 @@ using UnityEngine;
 
 namespace HollowGlow
 {
-    // the bat swarm recording is 10 min long, way too big to load all at once, so stream it from disk
+    // long recordings (bat swarm 10 min, special room music 15 min) are way too big to load all at once, so stream them
     // (the other recordings stay fully loaded, the game reads their samples to cut/clean them)
     public class AudioImportSettings : AssetPostprocessor
     {
-        private const string BatSwarm = "Assets/Resources/Audio/BatSwarm.mp3";
+        private static readonly string[] Streamed =
+        {
+            "Assets/Resources/Audio/BatSwarm.mp3",
+            "Assets/Resources/Audio/SpecialMusic.mp3",
+        };
 
         private void OnPreprocessAudio()
         {
-            if (assetPath == BatSwarm) Stream((AudioImporter)assetImporter);
+            if (System.Array.IndexOf(Streamed, assetPath) >= 0) Stream((AudioImporter)assetImporter);
         }
 
-        // in case it got imported before this script existed
+        // in case they got imported before this script existed
         [InitializeOnLoadMethod]
         private static void FixExisting()
         {
-            var importer = AssetImporter.GetAtPath(BatSwarm) as AudioImporter;
-            if (importer == null || importer.defaultSampleSettings.loadType == AudioClipLoadType.Streaming) return;
-            Stream(importer);
-            importer.SaveAndReimport();
+            foreach (string path in Streamed)
+            {
+                var importer = AssetImporter.GetAtPath(path) as AudioImporter;
+                if (importer == null || importer.defaultSampleSettings.loadType == AudioClipLoadType.Streaming) continue;
+                Stream(importer);
+                importer.SaveAndReimport();
+            }
         }
 
         private static void Stream(AudioImporter importer)

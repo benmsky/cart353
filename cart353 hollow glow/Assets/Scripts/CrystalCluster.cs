@@ -86,8 +86,27 @@ namespace HollowGlow
             Destroy(filter.sharedMesh);
             filter.sharedMesh = stumps;
             GetComponent<MeshCollider>().sharedMesh = stumps;
+            // a shoot pokes up out of the stumps, water it to grow a flower (not off ceilings, it'd hang upside down)
+            if (Normal.y > -0.2f) CaveFlower.Plant(transform, Surface(), Normal, _rng);
             // flash then settle to a faint glow from the stumps
             if (Glow != null) StartCoroutine(Flare(Glow.intensity, 2.5f, Glow.intensity * 0.2f, 1.2f));
+        }
+
+        // the visible ground where the crystal stood: the rock mound/rubble built over the rock, not the rock under it
+        private Vector3 Surface()
+        {
+            Vector3 from = Root + Normal * (Size * 0.6f + 0.6f);
+            float best = float.MaxValue;
+            Vector3 point = Root;
+            Collider own = GetComponent<Collider>();
+            foreach (RaycastHit hit in Physics.RaycastAll(from, -Normal, Size * 0.6f + 1.2f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
+            {
+                // skip our own stumps, the flower grows from between them
+                if (hit.collider == own || hit.distance >= best) continue;
+                best = hit.distance;
+                point = hit.point;
+            }
+            return point;
         }
 
         private void SpawnShard(Vector3 position, Vector3 push, float length, float speed, Vector3? along = null)

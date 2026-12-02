@@ -4,12 +4,12 @@ using UnityEngine.Rendering;
 
 namespace HollowGlow
 {
-    public enum Item { None, Lantern, Pickaxe, Shard }
+    public enum Item { None, Lantern, Pickaxe, Shard, Can }
 
     // materials for building item models, the cave generator fills these in
     public static class ItemLook
     {
-        public static Material Metal, Flame, Wood, Crystal;
+        public static Material Metal, Flame, Wood, Crystal, Stem, Mote;
     }
 
     // an item lying in the world. E to put it in your inventory
@@ -31,6 +31,7 @@ namespace HollowGlow
                 case Item.Lantern: pickup.BuildLantern(); break;
                 case Item.Pickaxe: pickup.BuildPickaxe(); break;
                 case Item.Shard: pickup.BuildShard(); break;
+                case Item.Can: pickup.BuildCan(); break;
             }
             return pickup;
         }
@@ -47,7 +48,8 @@ namespace HollowGlow
         private void OnGUI()
         {
             if (!_inReach) return;
-            string label = Item == Item.Shard ? (Count > 1 ? $"{Count} crystal shards" : "the crystal shard") : "the " + Item.ToString().ToLower();
+            string label = Item == Item.Shard ? (Count > 1 ? $"{Count} crystal shards" : "the crystal shard")
+                : Item == Item.Can ? "the watering can" : "the " + Item.ToString().ToLower();
             Carry.Prompt("Press E to pick up " + label, (int)Item - 1);
         }
 
@@ -99,6 +101,22 @@ namespace HollowGlow
                 float thick = Mathf.Lerp(0.055f, 0.012f, Mathf.Pow(Mathf.Abs((u0 + u1) * 0.5f), 1.4f));
                 Part(PrimitiveType.Cube, (a + b) * 0.5f, Quaternion.LookRotation(b - a), new Vector3(thick, thick, (b - a).magnitude * 1.15f), metal);
             }
+        }
+
+        // watering can: round body, long spout angled up, arched handle on top
+        private void BuildCan()
+        {
+            Material metal = ItemLook.Metal;
+            Part(PrimitiveType.Cylinder, new Vector3(0, 0.09f, 0), Quaternion.identity, new Vector3(0.16f, 0.09f, 0.16f), metal);
+            Part(PrimitiveType.Cylinder, new Vector3(0, 0.18f, 0), Quaternion.identity, new Vector3(0.168f, 0.006f, 0.168f), metal);
+            Part(PrimitiveType.Cylinder, new Vector3(0.14f, 0.14f, 0), Quaternion.Euler(0, 0, -55f), new Vector3(0.022f, 0.1f, 0.022f), metal);
+            Part(PrimitiveType.Cylinder, new Vector3(0.22f, 0.2f, 0), Quaternion.Euler(0, 0, -55f), new Vector3(0.05f, 0.012f, 0.05f), metal);
+            Part(PrimitiveType.Cube, new Vector3(-0.05f, 0.21f, 0), Quaternion.identity, new Vector3(0.012f, 0.06f, 0.012f), metal);
+            Part(PrimitiveType.Cube, new Vector3(0.05f, 0.21f, 0), Quaternion.identity, new Vector3(0.012f, 0.06f, 0.012f), metal);
+            Part(PrimitiveType.Cube, new Vector3(0, 0.24f, 0), Quaternion.identity, new Vector3(0.112f, 0.012f, 0.012f), metal);
+            var box = gameObject.AddComponent<BoxCollider>();
+            box.center = new Vector3(0.05f, 0.12f, 0);
+            box.size = new Vector3(0.3f, 0.25f, 0.18f);
         }
 
         // one glowing shard lying on its side

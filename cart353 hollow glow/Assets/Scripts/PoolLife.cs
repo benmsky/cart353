@@ -40,6 +40,31 @@ namespace HollowGlow
         private readonly List<DripSpot> _spots = new List<DripSpot>();
         private readonly List<Droplet> _droplets = new List<Droplet>();
         private MeshRenderer _water;
+        private List<Surface> _surfaces;
+
+        // every pool that exists, so the watering can can tell when you're at one
+        public static readonly List<PoolLife> All = new List<PoolLife>();
+
+        private void OnEnable() => All.Add(this);
+        private void OnDisable() => All.Remove(this);
+
+        // looking down at a pool's surface within reach? (where the view hits the water's level, inside the pool)
+        public static bool LookingAtWater(Vector3 eye, Vector3 aim, float reach)
+        {
+            if (aim.y > -0.05f) return false;
+            foreach (PoolLife life in All)
+            {
+                if (life._surfaces == null) continue;
+                foreach (Surface pool in life._surfaces)
+                {
+                    float distance = (pool.Centre.y - eye.y) / aim.y;
+                    if (distance <= 0 || distance > reach) continue;
+                    Vector3 hit = eye + aim * distance;
+                    if (new Vector2(hit.x - pool.Centre.x, hit.z - pool.Centre.z).magnitude < pool.Radius * 0.95f) return true;
+                }
+            }
+            return false;
+        }
         private MaterialPropertyBlock _block;
         private System.Random _rng;
         private float _nextDrip;
@@ -48,6 +73,7 @@ namespace HollowGlow
         public void Setup(List<Surface> surfaces, Material dropletMaterial, int seed, bool drips)
         {
             _rng = new System.Random(seed);
+            _surfaces = surfaces;
             _water = GetComponent<MeshRenderer>();
             _block = new MaterialPropertyBlock();
             _nextDrip = Lerp(0.5f, 2f);

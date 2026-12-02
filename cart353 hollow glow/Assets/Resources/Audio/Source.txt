@@ -4,3 +4,5 @@ CaveAmbience.mp3 - "quarry tunnel ambience 1 (large splash)" from freesound comm
 CaveAmbience.cs cleans it up at load (warmer EQ, softened splash, seamless loop) and loops it in the caves.
 BatSwarm.mp3 - "Bat Sound Effects 10 Minutes / Bats Swarm Sounds" (file Bat Sound Effects 10 Minutes  Bats Swarm Sounds (1).mp3)
 Bats.cs plays it (streamed, random start) following the flock when the bats wake.
+SpecialMusic.mp3 - "music to make your brain shut up" (first 15 min of the 62 min file, cut at a frame boundary to keep the repo small)
+CaveMusic.cs plays it very faintly (streamed) in glow-worm halls + crystal grottos.

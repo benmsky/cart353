@@ -6,7 +6,7 @@ namespace HollowGlow
     public static class ItemIcons
     {
         private const int Size = 32;
-        private static Texture2D _lantern, _pickaxe, _shard;
+        private static Texture2D _lantern, _pickaxe, _shard, _can;
 
         public static Texture2D For(Item item)
         {
@@ -15,6 +15,7 @@ namespace HollowGlow
                 case Item.Lantern: return _lantern != null ? _lantern : _lantern = Paint(Lantern);
                 case Item.Pickaxe: return _pickaxe != null ? _pickaxe : _pickaxe = Paint(Pickaxe);
                 case Item.Shard: return _shard != null ? _shard : _shard = Paint(Shard);
+                case Item.Can: return _can != null ? _can : _can = Paint(Can);
                 default: return null;
             }
         }
@@ -88,6 +89,23 @@ namespace HollowGlow
             var bright = new Color(0.85f, 0.65f, 1f);
             Color c = Color.Lerp(deep, bright, along);
             return c * (across > 0 ? 1.15f : 0.75f) * (Mathf.Abs(across) < 0.8f ? 1.25f : 1f);
+        }
+
+        // green watering can: round body, spout up to the left with a rose on the end, handle on top
+        private static Color Can(Vector2 p)
+        {
+            var paint = new Color(0.32f, 0.52f, 0.36f);
+            if (In(p, new Vector2(4, 22), new Vector2(7, 25), 2.4f)) return paint * 1.25f; // rose
+            if (In(p, new Vector2(10, 13), new Vector2(5, 23), 1.3f)) return paint * 1.1f;   // spout
+            if (In(p, new Vector2(13, 22), new Vector2(15, 26), 1.1f) || In(p, new Vector2(15, 26), new Vector2(23, 26), 1.1f)
+                || In(p, new Vector2(23, 26), new Vector2(25, 22), 1.1f)) return paint * 0.8f; // handle
+            if (p.x > 10 && p.x < 28 && p.y > 5 && p.y < 22)
+            {
+                // round-ish body, lit from the left
+                float shade = Mathf.Lerp(1.25f, 0.7f, Mathf.InverseLerp(10, 28, p.x));
+                return paint * shade;
+            }
+            return Color.clear;
         }
 
         private static bool In(Vector2 p, Vector2 a, Vector2 b, float r)

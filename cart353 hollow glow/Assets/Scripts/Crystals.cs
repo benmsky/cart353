@@ -88,10 +88,18 @@ namespace HollowGlow
         private static CrystalCluster Grow(Transform parent, Collider rock, Vector3 root, Vector3 normal, float hero, Material material,
             System.Random rng)
         {
+            List<CrystalPiece> pieces = Fan(rock, root, normal, hero, rng.Next(14, 30), rng);
+            Mesh mesh = CrystalMesh(pieces);
+            return MakeCluster(parent, root, normal, hero, material, pieces, mesh);
+        }
+
+        // the crystals of one cluster (shared with the orange crystals you grow by watering).
+        // rock = drop each crystal onto it, or null to just use a flat patch
+        internal static List<CrystalPiece> Fan(Collider rock, Vector3 root, Vector3 normal, float hero, int count, System.Random rng)
+        {
             Vector3 side = Vector3.Cross(normal, Mathf.Abs(normal.y) < 0.9f ? Vector3.up : Vector3.forward).normalized;
             Vector3 other = Vector3.Cross(normal, side);
             float spacing = hero * 0.16f;
-            int count = rng.Next(14, 30);
 
             // flat DLA on the rock's plane
             var points = new List<Vector2> { Vector2.zero };
@@ -146,8 +154,12 @@ namespace HollowGlow
                 pieces.Add(Piece(spot - grow * length * 0.12f, grow, length, radius, rng));
             }
             if (pieces.Count == 0) pieces.Add(Piece(root - normal * 0.15f * hero, normal, hero, hero * 0.12f, rng));
-            Mesh mesh = CrystalMesh(pieces);
+            return pieces;
+        }
 
+        private static CrystalCluster MakeCluster(Transform parent, Vector3 root, Vector3 normal, float hero, Material material,
+            List<CrystalPiece> pieces, Mesh mesh)
+        {
             var clusterObject = new GameObject("Crystal Cluster");
             clusterObject.transform.SetParent(parent, false);
             clusterObject.AddComponent<MeshFilter>().sharedMesh = mesh;

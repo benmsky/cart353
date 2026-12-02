@@ -3,22 +3,23 @@ using UnityEngine.InputSystem;
 
 namespace HollowGlow
 {
-    // 3 fixed items, small squares at the bottom of the screen show what's equipped
-    // 1 = pickaxe, 2 = crystals (right hand, one at a time), 3 = lantern (always left hand, on/off)
+    // fixed items, squares at the bottom of the screen show what's equipped
+    // 1 = pickaxe, 2 = crystals, 4 = watering can (right hand, one at a time), 3 = lantern (always left hand, on/off)
     // same number again = put it away. Q = drop the right hand item, or the lantern if the right hand's empty
     public class Inventory : MonoBehaviour
     {
         private static readonly Vector3 LeftHold = new Vector3(-0.32f, -0.36f, 0.55f);
-        private static readonly Item[] Order = { Item.Pickaxe, Item.Shard, Item.Lantern };
+        private static readonly Item[] Order = { Item.Pickaxe, Item.Shard, Item.Lantern, Item.Can };
 
         public static Inventory Instance { get; private set; }
         // pickaxe/shard hands are lit by the lantern when it's out
         public static bool LanternInLeftHand => Instance != null && Instance._hasLantern && Instance._lanternOut;
         public static bool Owns(Item item) => Instance != null && Instance.Has(item);
 
-        private bool _hasPickaxe, _hasLantern;
+        private bool _hasPickaxe, _hasLantern, _hasCan;
+        private float _water; // how full the can is, 0-1
         private int _shards;
-        private Item _right;      // pickaxe, shard or nothing
+        private Item _right;      // pickaxe, shard, can or nothing
         private bool _lanternOut; // lantern in the left hand
 
         private Camera _view;
@@ -42,6 +43,8 @@ namespace HollowGlow
             LanternHands.Prewarm();
             PickaxeHands.Prewarm();
             ShardHands.Prewarm();
+            CanHands.Prewarm();
+            ItemIcons.For(Item.Can);
             Sfx.Warm();
             ItemIcons.For(Item.Lantern);
             ItemIcons.For(Item.Pickaxe);
@@ -54,12 +57,24 @@ namespace HollowGlow
         }
 
         public int Shards => _shards;
+        public float Water => _water;
+
+        public void Fill() => _water = 1f;
+
+        // pouring: takes up to `amount` out of the can, says how much there actually was
+        public float UseWater(float amount)
+        {
+            float used = Mathf.Min(amount, _water);
+            _water -= used;
+            return used;
+        }
 
         public bool Has(Item item) => item switch
         {
             Item.Pickaxe => _hasPickaxe,
             Item.Lantern => _hasLantern,
             Item.Shard => _shards > 0,
+            Item.Can => _hasCan,
             _ => false,
         };
 
@@ -79,6 +94,10 @@ namespace HollowGlow
                 case Item.Lantern:
                     _hasLantern = true;
                     _lanternOut = true;
+                    break;
+                case Item.Can:
+                    _hasCan = true;
+                    if (_right == Item.None) _right = Item.Can;
                     break;
                 default:
                     return false;
@@ -103,6 +122,7 @@ namespace HollowGlow
             if (keyboard.digit1Key.wasPressedThisFrame && _hasPickaxe) _right = _right == Item.Pickaxe ? Item.None : Item.Pickaxe;
             if (keyboard.digit2Key.wasPressedThisFrame && _shards > 0) _right = _right == Item.Shard ? Item.None : Item.Shard;
             if (keyboard.digit3Key.wasPressedThisFrame && _hasLantern) _lanternOut = !_lanternOut;
+            if (keyboard.digit4Key.wasPressedThisFrame && _hasCan) _right = _right == Item.Can ? Item.None : Item.Can;
             if (keyboard.qKey.wasPressedThisFrame) Drop();
             RefreshHands();
         }
@@ -122,6 +142,11 @@ namespace HollowGlow
                     break;
                 case Item.Shard:
                     if (--_shards == 0) _right = Item.None;
+                    break;
+                case Item.Can:
+                    // the can remembers how full it was
+                    _hasCan = false;
+                    _right = Item.None;
                     break;
                 case Item.Lantern:
                     _hasLantern = false;
@@ -174,6 +199,12 @@ namespace HollowGlow
                     shard.Setup(transform);
                     _rightHand = shard;
                 }
+                else if (_right == Item.Can)
+                {
+                    var can = _view.gameObject.AddComponent<CanHands>();
+                    can.Setup(transform);
+                    _rightHand = can;
+                }
                 _rightShown = _right;
             }
         }
@@ -224,6 +255,16 @@ namespace HollowGlow
             };
             number.normal.textColor = equipped ? Color.black : Color.white;
             GUI.Label(badgeRect, key.ToString(), number);
+
+            // water level bar along the bottom of the can slot
+            if (item == Item.Can && owned)
+            {
+                var bar = new Rect(rect.x + rect.width * 0.14f, rect.yMax - rect.height * 0.14f, rect.width * 0.72f, Mathf.Max(3f, rect.height * 0.06f));
+                GUI.DrawTexture(bar, white, ScaleMode.StretchToFill, true, 0, new Color(0, 0, 0, 0.6f), 0, bar.height * 0.5f);
+                if (_water > 0.001f)
+                    GUI.DrawTexture(new Rect(bar.x, bar.y, bar.width * _water, bar.height), white, ScaleMode.StretchToFill, true, 0,
+                        new Color(0.45f, 0.8f, 1f, 0.95f), 0, bar.height * 0.5f);
+            }
 
             if (item == Item.Shard && _shards > 0)
             {

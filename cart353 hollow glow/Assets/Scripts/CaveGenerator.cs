@@ -159,6 +159,7 @@ namespace HollowGlow
             public bool Chamber;
             public Vector3[] Flight;   // line through the middle, halfway up. bats fly it backwards
             public Vector3[] HallPath; // halls only, for the hall darkness
+            public bool Special;       // glow-worm hall / crystal grotto, gets the music
         }
         private readonly List<Link> _chain = new List<Link>();
 
@@ -169,6 +170,7 @@ namespace HollowGlow
         private static readonly int SunDirection = Shader.PropertyToID("_SunDirection");
         private Material _skyAsset;
         private CaveAmbience _ambience;
+        private CaveMusic _music;
 
         private void Awake()
         {
@@ -218,7 +220,24 @@ namespace HollowGlow
                 // cave sound fades in as the daylight fades out
                 if (_ambience == null) _ambience = gameObject.AddComponent<CaveAmbience>();
                 _ambience.Depth = 1f - daylight;
+
+                // faint music while you're in a glow-worm or crystal room
+                if (_music == null) _music = gameObject.AddComponent<CaveMusic>();
+                _music.InSpecialRoom = InSpecialRoom(_player.transform.position);
             }
+        }
+
+        // inside one of the glow-worm/crystal rooms? close to its middle line, within its width
+        private bool InSpecialRoom(Vector3 position)
+        {
+            foreach (Link link in _chain)
+            {
+                if (!link.Special) continue;
+                float reach = Mathf.Max(link.Section.PeakSize.x, link.Section.PeakSize.y);
+                foreach (Vector3 point in link.Flight)
+                    if ((point - position).sqrMagnitude < reach * reach) return true;
+            }
+            return false;
         }
 
         // 1 in the main cave, fades to 0 about 4-14m out
@@ -481,7 +500,11 @@ namespace HollowGlow
             chamber.SkyOpening = template.SkyOpening;
             RollCharacter(chamber);
             GameObject piece = Spawn($"Chamber {++_chamberCount} - {template.Name}", chamber);
-            _chain.Add(new Link { Piece = piece, Section = chamber, Chamber = true, Flight = FlightLine(chamber, 0f, 1f) });
+            _chain.Add(new Link
+            {
+                Piece = piece, Section = chamber, Chamber = true, Flight = FlightLine(chamber, 0f, 1f),
+                Special = template.GlowWorms > 0 || template.Crystals > 0,
+            });
             if (template.SkyOpening > 0) AddSunlight(piece.transform, chamber);
             // formations first so worms can hang off stalactites
             List<PoolLife.Surface> water = DressRoom(piece.transform, chamber);
@@ -649,6 +672,8 @@ namespace HollowGlow
             ItemLook.Flame = _lanternFlame;
             ItemLook.Wood = _rootMaterial;
             ItemLook.Crystal = _crystalMaterial;
+            ItemLook.Stem = _grassMaterial;
+            ItemLook.Mote = _glowMoteMaterial;
             if (_player.GetComponent<Inventory>() == null) _player.gameObject.AddComponent<Inventory>();
 
             Vector3 ahead = main.FloorAt(0.88f) - main.FloorAt(0.84f);
@@ -659,6 +684,9 @@ namespace HollowGlow
             if (!Inventory.Owns(Item.Pickaxe))
                 Pickup.Spawn(Item.Pickaxe, 1, FloorNear(main.FloorAt(0.86f) + side * 1.9f),
                     Quaternion.LookRotation(ahead.normalized) * Quaternion.Euler(0, 70f, 0), parent);
+            if (!Inventory.Owns(Item.Can))
+                Pickup.Spawn(Item.Can, 1, FloorNear(main.FloorAt(0.86f) + side * 0.4f),
+                    Quaternion.LookRotation(ahead.normalized) * Quaternion.Euler(0, 160f, 0), parent);
         }
 
         // drops a point straight down onto whatever's below it
