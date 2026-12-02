@@ -39,6 +39,8 @@ namespace HollowGlow
         [Header("Main cave")]
         [SerializeField] private float _mainLength = 36f;
         [SerializeField] private Vector2 _mainSize = new Vector2(8f, 9f);
+        // most rooms alive at once, counting the sunlit cave. older ones get deleted and the sunlit cave moves up behind them
+        [SerializeField] private int _maxRooms = 4;
         [SerializeField, Range(0, 80)] private float _mainTurn = 25f;
         // main cave has the sky hole so you know you're just under the surface
         [SerializeField, Range(0, 1)] private float _mainSkyOpening = 0.7f;
@@ -147,9 +149,20 @@ namespace HollowGlow
         private float _roomFogDensity;
         // points along the main cave for the daylight fade
         private Vector3[] _mainPath = new Vector3[0];
-        // flight line through the middle of every room/hall in build order, + the way out the sky hole. bats fly it backwards
-        private readonly List<Vector3[]> _flight = new List<Vector3[]>();
-        private Vector3 _skyExit;
+        private Vector3 _skyExit; // way out the sky hole, where bats leave
+
+        // every cave piece that exists right now, in order: sunlit cave, hall, room, hall, room, ... newest hall
+        private class Link
+        {
+            public GameObject Piece;
+            public CaveSection Section;
+            public bool Chamber;
+            public Vector3[] Flight;   // line through the middle, halfway up. bats fly it backwards
+            public Vector3[] HallPath; // halls only, for the hall darkness
+        }
+        private readonly List<Link> _chain = new List<Link>();
+
+        public static CaveGenerator Instance { get; private set; }
         private Color _caveAmbient;
         private bool _caveAmbientKnown;
 
@@ -159,6 +172,7 @@ namespace HollowGlow
 
         private void Awake()
         {
+            Instance = this;
             _skyAsset = RenderSettings.skybox;
             _roomFogDensity = RenderSettings.fogDensity;
             _caveAmbient = RenderSettings.ambientLight;
@@ -255,11 +269,26 @@ namespace HollowGlow
             _chamberCount = 0;
             _lastTemplate = -1;
             _hallPaths.Clear();
-            _flight.Clear();
+            _chain.Clear();
             Clear();
 
-            // main cave closes off behind you for now
             CaveSection main = AddSection(4, _mainLength, _mainTurn, 0);
+            GameObject mainPiece = BuildMain(main);
+
+            AddHall();
+
+            if (_player != null && Application.isPlaying)
+            {
+                SpawnPlayer(main);
+                // lantern by the first hall unless you already have it
+                PlaceGear(mainPiece.transform, main);
+            }
+            Debug.Log($"Hollow Glow cave generated with seed {seed}");
+        }
+
+        // the sunlit cave: closed off at its back end, sky hole, grass + plants. goes at the front of the chain
+        private GameObject BuildMain(CaveSection main)
+        {
             main.StartSize = Vector2.one * 0.05f;
             main.PeakSize = _mainSize;
             main.EndSize = _hallSize;
@@ -271,22 +300,77 @@ namespace HollowGlow
             GameObject mainPiece = Spawn("Main Cave", main);
             _mainPath = new Vector3[HallSamples];
             for (int i = 0; i < HallSamples; i++) _mainPath[i] = main.FloorAt((float)i / (HallSamples - 1));
-            // bats only need the back half of the main cave, they leave out the sky hole in the middle
-            _flight.Add(FlightLine(main, 0.5f, 1f));
             _skyExit = main.FloorAt(0.5f) + Vector3.up * (main.CeilingAt(0.5f, _rock.FloorLevel) + 30f);
             if (_mainSkyOpening > 0) AddSunlight(mainPiece.transform, main);
             // keep the spawn clear
             DressRoom(mainPiece.transform, main, main.FloorAt(0.5f), _mainCaveGrass);
+            // bats only need the back half, they leave out the sky hole in the middle
+            _chain.Insert(0, new Link { Piece = mainPiece, Section = main, Flight = FlightLine(main, 0.5f, 1f) });
+            return mainPiece;
+        }
 
-            AddHall();
-
-            if (_player != null && Application.isPlaying)
+        // over the room limit: delete the oldest room + the hall into it, then rebuild the sunlit cave
+        // so it plugs onto the oldest hall that's left. happens rooms away from the player, in the dark
+        private void TrimChain()
+        {
+            int chambers = 0;
+            foreach (Link link in _chain) if (link.Chamber) chambers++;
+            if (chambers <= _maxRooms - 1) return;
+            while (chambers > _maxRooms - 1 && _chain.Count > 3)
             {
-                SpawnPlayer(main);
-                // lantern by the first hall unless you already have it
-                PlaceGear(mainPiece.transform, main);
+                // [0] sunlit cave, [1] hall into the oldest room, [2] oldest room
+                RemoveLink(1);
+                RemoveLink(1);
+                chambers--;
             }
-            Debug.Log($"Hollow Glow cave generated with seed {seed}");
+
+            // new sunlit cave ending exactly where the next hall starts, heading the same way, so they join up
+            CaveSection next = _chain[1].Section;
+            Vector3 end = next.Points[0];
+            Vector3 direction = (next.Points[1] - next.Points[0]).normalized;
+            RemoveLink(0);
+            float uv = _uvDistance; // don't mess up the texture run of the halls ahead
+            CaveSection main = SectionEndingAt(end, direction, 4, _mainLength, _mainTurn);
+            GameObject mainPiece = BuildMain(main);
+            _uvDistance = uv;
+            // lantern + pickaxe come back if you lost them in a deleted room
+            if (_player != null && Application.isPlaying) PlaceGear(mainPiece.transform, main);
+        }
+
+        private void RemoveLink(int index)
+        {
+            Link link = _chain[index];
+            if (link.HallPath != null) _hallPaths.Remove(link.HallPath);
+            if (link.Piece != null)
+            {
+                link.Piece.SetActive(false);
+                if (link.Piece.TryGetComponent(out MeshFilter filter)) DestroyNow(filter.sharedMesh);
+                DestroyNow(link.Piece);
+            }
+            _chain.RemoveAt(index);
+        }
+
+        // like AddSection but built backwards from where it has to end. last step points along `endDirection`
+        // so whatever comes after carries straight on. doesn't touch the forward cursor
+        private CaveSection SectionEndingAt(Vector3 end, Vector3 endDirection, int steps, float length, float maxTurn)
+        {
+            float step = length / steps;
+            var points = new List<Vector3> { end };
+            Vector3 cursor = end - endDirection * step;
+            points.Add(cursor);
+            float heading = Mathf.Atan2(endDirection.x, endDirection.z) * Mathf.Rad2Deg;
+            int sign = _rng.NextDouble() < 0.5 ? -1 : 1;
+            for (int i = 1; i < steps; i++)
+            {
+                sign = -sign;
+                heading += sign * Lerp(0.4f, 1f, _rng.NextDouble()) * maxTurn;
+                cursor -= Quaternion.Euler(0, heading, 0) * Vector3.forward * step;
+                points.Add(cursor);
+            }
+            points.Reverse();
+            var section = new CaveSection();
+            section.Points.AddRange(points);
+            return section;
         }
 
         // narrow hall with a dead end so you never see out. walking in opens it and builds the next room
@@ -307,7 +391,7 @@ namespace HollowGlow
             var path = new Vector3[HallSamples];
             for (int i = 0; i < HallSamples; i++) path[i] = _hall.FloorAt((float)i / (HallSamples - 1));
             _hallPaths.Add(path);
-            _flight.Add(FlightLine(_hall, 0f, 1f));
+            _chain.Add(new Link { Piece = _hallPiece, Section = _hall, Flight = FlightLine(_hall, 0f, 1f), HallPath = path });
         }
 
         // points through the middle of a section, halfway up, from t = from to t = to
@@ -323,13 +407,17 @@ namespace HollowGlow
             return line;
         }
 
-        // everything built so far, backwards (newest room first), then up out the sky hole
-        private Vector3[] BatRoute()
+        // way home for bats in a room: back through every piece between it and the sunlit cave, then up out the sky hole
+        // worked out when they wake, so it follows whatever pieces exist right now
+        public Vector3[] BatRoute(Transform room)
         {
+            int start = _chain.Count - 1;
+            for (int i = 0; i < _chain.Count; i++)
+                if (_chain[i].Piece != null && _chain[i].Piece.transform == room) start = i;
             var route = new List<Vector3>();
-            for (int i = _flight.Count - 1; i >= 0; i--)
-                for (int j = _flight[i].Length - 1; j >= 0; j--)
-                    route.Add(_flight[i][j]);
+            for (int i = start; i >= 0; i--)
+                for (int j = _chain[i].Flight.Length - 1; j >= 0; j--)
+                    route.Add(_chain[i].Flight[j]);
             route.Add(_skyExit);
             return route.ToArray();
         }
@@ -381,6 +469,8 @@ namespace HollowGlow
             _hall.EndSize = _hallSize;
             _uvDistance = _hallUvStart;
             SetMesh(_hallPiece, _hall.BuildMesh(_rock, ref _uvDistance));
+            // hall's open at the far end now, redo its flight line to match
+            _chain[_chain.Count - 1].Flight = FlightLine(_hall, 0f, 1f);
 
             _lastTemplate = _nextTemplate;
             ChamberTemplate template = _chambers[_nextTemplate];
@@ -391,7 +481,7 @@ namespace HollowGlow
             chamber.SkyOpening = template.SkyOpening;
             RollCharacter(chamber);
             GameObject piece = Spawn($"Chamber {++_chamberCount} - {template.Name}", chamber);
-            _flight.Add(FlightLine(chamber, 0f, 1f));
+            _chain.Add(new Link { Piece = piece, Section = chamber, Chamber = true, Flight = FlightLine(chamber, 0f, 1f) });
             if (template.SkyOpening > 0) AddSunlight(piece.transform, chamber);
             // formations first so worms can hang off stalactites
             List<PoolLife.Surface> water = DressRoom(piece.transform, chamber);
@@ -407,8 +497,9 @@ namespace HollowGlow
                     template.Hint, true, _rng);
             // plain rooms get sleeping bats
             if (template.GlowWorms == 0 && template.Crystals == 0 && template.SkyOpening <= 0)
-                Bats.Build(piece.transform, chamber, BatRoute(), _rng);
+                Bats.Build(piece.transform, chamber, _rng);
             AddHall();
+            TrimChain();
         }
 
         // pools, then rocks, then grass

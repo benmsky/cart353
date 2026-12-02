@@ -12,11 +12,11 @@ namespace HollowGlow
         private static Mesh _hanging, _body, _wingLeft, _wingRight;
         private static Material _material;
 
-        public static BatColony Build(Transform parent, CaveSection room, Vector3[] route, System.Random rng)
+        public static BatColony Build(Transform parent, CaveSection room, System.Random rng)
         {
             Physics.SyncTransforms();
             Collider rock = parent.GetComponent<Collider>();
-            if (rock == null || route.Length < 2) return null;
+            if (rock == null) return null;
 
             var colony = new GameObject("Bats").AddComponent<BatColony>();
             colony.transform.SetParent(parent, false);
@@ -47,7 +47,7 @@ namespace HollowGlow
                 Object.Destroy(colony.gameObject);
                 return null;
             }
-            colony.Setup(anchors, route, rng);
+            colony.Setup(anchors, rng);
             return colony;
         }
 
@@ -242,9 +242,8 @@ namespace HollowGlow
         private AudioSource _swarm;
         private Material _fade;
 
-        public void Setup(List<Vector3> anchors, Vector3[] route, System.Random rng)
+        public void Setup(List<Vector3> anchors, System.Random rng)
         {
-            _route = route;
             foreach (Vector3 anchor in anchors)
             {
                 var bat = new Bat { Anchor = anchor, Phase = (float)rng.NextDouble() * 100f, Flap = Mathf.Lerp(9f, 12f, (float)rng.NextDouble()) };
@@ -278,6 +277,9 @@ namespace HollowGlow
             if (_awake) return;
             _awake = true;
             _awakeTime = Time.time;
+            // way home, worked out now so it follows whichever rooms still exist
+            _route = CaveGenerator.Instance != null ? CaveGenerator.Instance.BatRoute(transform.parent) : null;
+            if (_route == null || _route.Length == 0) _route = new[] { transform.position + Vector3.up * 30f };
             foreach (Bat bat in _bats)
                 bat.WakeAt = Time.time + Vector3.Distance(bat.Anchor, from) * 0.08f + Random.Range(0f, 0.4f);
             StartCoroutine(ChirpBurst());
