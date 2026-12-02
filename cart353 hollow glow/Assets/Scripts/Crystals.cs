@@ -41,7 +41,7 @@ namespace HollowGlow
                 if (hit.normal.y > 0.3f)
                     footings.Rubble(hit.point, hit.normal, hero * 1f + 0.3f, Mathf.Clamp(hero * 0.08f, 0.05f, 0.22f), rng.Next(5, 13), rng);
 
-                CrystalCluster cluster = Grow(crystalsObject.transform, hit.point, hit.normal, hero, material, rng);
+                CrystalCluster cluster = Grow(crystalsObject.transform, rock, hit.point, hit.normal, hero, material, rng);
                 cluster.Colour = colour;
                 cluster.DustMaterial = moteMaterial;
                 built.Add(cluster);
@@ -55,8 +55,9 @@ namespace HollowGlow
             for (int i = 0; i < Mathf.Min(built.Count, roomEffects ? 18 : 4); i++)
             {
                 float size = Mathf.Clamp(built[i].Size, 0.4f, 2.5f);
-                built[i].Glow = GlowWorms.AddGlow(built[i].transform, "Cluster Light", built[i].Root + built[i].Normal * built[i].Size * 0.6f,
-                    colour, (roomEffects ? 3.5f : 2f) * size, 2.5f + size * 2.5f);
+                // out in front of the crystals, not inside them, or it blows out a hot spot
+                built[i].Glow = GlowWorms.AddGlow(built[i].transform, "Cluster Light", built[i].Root + built[i].Normal * built[i].Size * 1.3f,
+                    colour, (roomEffects ? 2.5f : 1.5f) * size, 2.5f + size * 2.5f);
             }
 
             if (roomEffects)
@@ -80,29 +81,27 @@ namespace HollowGlow
             return crystalsObject;
         }
 
-        // one cluster grown with DLA:
-        // seed on the rock, random walkers wander around it and stick when they bump into the cluster
-        // every stuck walker = a crystal growing off the one it stuck to, so it branches naturally
-        private static CrystalCluster Grow(Transform parent, Vector3 root, Vector3 normal, float hero, Material material, System.Random rng)
+        // one cluster grown with DLA across the rock:
+        // seed on the rock, random walkers wander over the surface and stick when they touch the patch,
+        // so the footprint branches out like frost. a crystal grows straight out of the rock at every stuck spot,
+        // fanning outward: tall + upright in the middle, shorter + leaning out toward the edges
+        private static CrystalCluster Grow(Transform parent, Collider rock, Vector3 root, Vector3 normal, float hero, Material material,
+            System.Random rng)
         {
             Vector3 side = Vector3.Cross(normal, Mathf.Abs(normal.y) < 0.9f ? Vector3.up : Vector3.forward).normalized;
             Vector3 other = Vector3.Cross(normal, side);
-            float spacing = hero * 0.22f;
-            int count = rng.Next(12, 28);
+            float spacing = hero * 0.16f;
+            int count = rng.Next(14, 30);
 
-            // local space, y = away from the rock
-            var points = new List<Vector3> { Vector3.zero };
-            var parents = new List<int> { -1 };
-            float reach = 0f; // how far the cluster spreads so far
-
+            // flat DLA on the rock's plane
+            var points = new List<Vector2> { Vector2.zero };
+            float reach = 0f; // how far the patch spreads so far
             for (int k = 1; k < count; k++)
             {
                 for (int attempt = 0; attempt < 30; attempt++)
                 {
-                    // spawn on a dome just outside the cluster
-                    Vector3 pos = Random3(rng);
-                    pos.y = Mathf.Abs(pos.y) * 0.8f + 0.2f;
-                    pos = pos.normalized * (reach + spacing * 2f);
+                    // spawn on a ring just outside the patch
+                    Vector2 pos = Circle(rng) * (reach + spacing * 2f);
                     bool stuck = false;
                     for (int step = 0; step < 300; step++)
                     {
@@ -110,12 +109,10 @@ namespace HollowGlow
                         if (distance < spacing)
                         {
                             // stick right next to whatever it touched
-                            Vector3 away = pos - points[nearest];
-                            if (away.sqrMagnitude < 1e-6f) away = Vector3.up;
+                            Vector2 away = pos - points[nearest];
+                            if (away.sqrMagnitude < 1e-6f) away = Vector2.right;
                             pos = points[nearest] + away.normalized * spacing;
-                            pos.y = Mathf.Max(pos.y, 0f);
                             points.Add(pos);
-                            parents.Add(nearest);
                             reach = Mathf.Max(reach, pos.magnitude);
                             stuck = true;
                             break;
@@ -123,33 +120,32 @@ namespace HollowGlow
                         if (pos.magnitude > reach + spacing * 5f) break; // wandered off, try again
                         // big jumps when far, small steps up close. slight pull to the seed so it doesn't take forever
                         float stepLength = Mathf.Max(spacing * 0.4f, distance - spacing);
-                        pos += (Random3(rng) - pos.normalized * 0.25f) * stepLength;
-                        if (pos.y < spacing * 0.1f) pos.y = Mathf.Abs(pos.y) + spacing * 0.1f; // bounce off the rock
+                        pos += (Circle(rng) - pos.normalized * 0.25f) * stepLength;
                     }
                     if (stuck) break;
                 }
             }
 
-            // how many crystals grow off each one, so the trunk ones end up biggest
-            var descendants = new int[points.Count];
-            for (int i = points.Count - 1; i > 0; i--) descendants[parents[i]] += descendants[i] + 1;
-
-            Vector3 World(Vector3 local) => root + side * local.x + normal * local.y + other * local.z;
-
-            // seed = the big one, mostly straight out
-            var pieces = new List<CrystalPiece>
+            var pieces = new List<CrystalPiece>();
+            foreach (Vector2 point in points)
             {
-                Piece(root - normal * 0.15f * hero, (normal + Random3(rng) * 0.2f).normalized, hero, hero * Lerp(0.12f, 0.17f, rng.NextDouble()), rng),
-            };
-            for (int i = 1; i < points.Count; i++)
-            {
-                Vector3 from = World(points[parents[i]]);
-                Vector3 to = World(points[i]);
-                Vector3 grow = ((to - from).normalized + normal * 0.7f).normalized;
-                float share = Mathf.Sqrt((descendants[i] + 1f) / points.Count);
-                float length = hero * Mathf.Lerp(0.25f, 0.8f, share) * Lerp(0.8f, 1.15f, rng.NextDouble());
-                pieces.Add(Piece(from - normal * 0.12f * length, grow, length, length * Lerp(0.1f, 0.17f, rng.NextDouble()), rng));
+                float edge = reach > 0 ? point.magnitude / reach : 0f; // 0 middle, 1 edge of the patch
+                Vector3 flat = side * point.x + other * point.y;
+                // drop onto the real rock so every crystal starts inside the stone, skip spots where the rock curves away
+                Vector3 spot = root + flat;
+                if (rock != null)
+                {
+                    if (!rock.Raycast(new Ray(spot + normal * hero, -normal), out RaycastHit hit, hero * 2f)) continue;
+                    spot = hit.point;
+                }
+                Vector3 outward = flat.sqrMagnitude > 1e-6f ? flat.normalized : Vector3.zero;
+                Vector3 grow = (normal + outward * (0.15f + 1.1f * edge) + Random3(rng) * 0.12f).normalized;
+                float length = hero * Mathf.Lerp(1f, 0.3f, Mathf.Pow(edge, 0.8f)) * Lerp(0.75f, 1.1f, rng.NextDouble());
+                // slender, like real quartz
+                float radius = length * Lerp(0.09f, 0.13f, rng.NextDouble());
+                pieces.Add(Piece(spot - grow * length * 0.12f, grow, length, radius, rng));
             }
+            if (pieces.Count == 0) pieces.Add(Piece(root - normal * 0.15f * hero, normal, hero, hero * 0.12f, rng));
             Mesh mesh = CrystalMesh(pieces);
 
             var clusterObject = new GameObject("Crystal Cluster");
@@ -167,8 +163,15 @@ namespace HollowGlow
             return cluster;
         }
 
-        // closest point in the cluster + how far
-        private static int Nearest(List<Vector3> points, Vector3 pos, out float distance)
+        // random direction on a flat circle
+        private static Vector2 Circle(System.Random rng)
+        {
+            float angle = Lerp(0f, Mathf.PI * 2f, rng.NextDouble());
+            return new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
+        }
+
+        // closest point in the patch + how far
+        private static int Nearest(List<Vector2> points, Vector2 pos, out float distance)
         {
             int best = 0;
             float bestSqr = float.MaxValue;

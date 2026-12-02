@@ -1,13 +1,15 @@
-// crystals: mostly self lit, dark base to bright tip, fresnel rim, random sparkle
-// room lights shade the faces a bit. uv0.x = base to tip, uv1.x = phase
+// crystals: mostly self lit gems. deep core, brighter toward the tip and the edges,
+// every flat facet a slightly different brightness, sharp white glints, fresnel rim, random sparkle
+// uv0.x = base to tip, uv1.x = phase
 Shader "Hollow Glow/Crystal"
 {
     Properties
     {
-        _DeepColor ("Deep", Color) = (0.18, 0.05, 0.4, 1)
-        _GlowColor ("Glow", Color) = (0.7, 0.4, 1, 1)
-        _RimColor ("Rim", Color) = (0.85, 0.75, 1, 1)
-        _Intensity ("Intensity", Float) = 2.2
+        // renamed from the old ones so the existing material picks up these defaults without a rebuild
+        _Core ("Core", Color) = (0.09, 0.02, 0.26, 1)
+        _Tip ("Tip", Color) = (0.62, 0.3, 1, 1)
+        _Edge ("Edge", Color) = (0.9, 0.78, 1, 1)
+        _Brightness ("Brightness", Float) = 1.5
         _SparkleSpeed ("Sparkle Speed", Float) = 0.35
     }
 
@@ -30,10 +32,10 @@ Shader "Hollow Glow/Crystal"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 
             CBUFFER_START(UnityPerMaterial)
-                float4 _DeepColor;
-                float4 _GlowColor;
-                float4 _RimColor;
-                float _Intensity;
+                float4 _Core;
+                float4 _Tip;
+                float4 _Edge;
+                float _Brightness;
                 float _SparkleSpeed;
             CBUFFER_END
 
@@ -67,44 +69,70 @@ Shader "Hollow Glow/Crystal"
                 return output;
             }
 
+            // stable random 0-1 per facet (flat shaded, so every pixel on a face has the same normal)
+            float FacetRandom(float3 normal)
+            {
+                return frac(sin(dot(round(normal * 50.0), float3(12.9898, 78.233, 37.719))) * 43758.5453);
+            }
+
+            // tight shiny highlight
+            float Glint(float3 normal, float3 lightDir, float3 view, float power)
+            {
+                return pow(saturate(dot(normal, normalize(lightDir + view))), power);
+            }
+
             half4 Fragment(Varyings input) : SV_Target
             {
                 float3 normal = normalize(input.normalWS);
                 float3 view = GetWorldSpaceNormalizeViewDir(input.positionWS);
+                float ndv = saturate(dot(normal, view));
+                float along = saturate(input.along);
                 float time = _Time.y;
 
-                // dark at the base, bright at the tip
-                float3 color = lerp(_DeepColor.rgb, _GlowColor.rgb, pow(saturate(input.along), 1.6)) * _Intensity;
+                // deep core at the base, glowing toward the tip
+                float3 body = lerp(_Core.rgb, _Tip.rgb, pow(along, 1.4));
+                // looking straight into a face = seeing into the dark inside, grazing faces light up
+                body *= lerp(0.5, 1.2, pow(1.0 - ndv, 1.3));
+                // each facet its own brightness, reads as cut gem instead of plastic
+                body *= lerp(0.65, 1.25, FacetRandom(normal));
+                float3 color = body * _Brightness;
 
-                // rim on edges facing away
-                float rim = pow(1.0 - saturate(dot(normal, view)), 3.0);
-                color += _RimColor.rgb * rim * 1.5;
+                // bright edges facing away
+                color += _Edge.rgb * pow(1.0 - ndv, 4.0) * 1.1;
+
+                // glints from a pretend light up above, more toward the tip
+                color += _Edge.rgb * Glint(normal, normalize(float3(0.3, 1.0, 0.2)), view, 70.0) * (0.4 + along) * 1.2;
 
                 // slow breathing + rare flash
-                float breath = 0.8 + 0.2 * sin(time * 0.8 + input.phase * 6.2831);
+                float breath = 0.85 + 0.15 * sin(time * 0.8 + input.phase * 6.2831);
                 float flash = pow(saturate(sin(time * _SparkleSpeed * (0.7 + input.phase) + input.phase * 40.0)), 40.0);
                 color *= breath;
-                color += _RimColor.rgb * flash * 3.0 * input.along;
+                color += _Edge.rgb * flash * 2.5 * along;
 
-                // room lights shade the facets a bit
+                // room lights: a little shading + sharp glints on the facets
                 uint lightCount = GetAdditionalLightsCount();
                 float3 lit = 0;
+                float3 shine = 0;
                 #if USE_FORWARD_PLUS || USE_CLUSTER_LIGHT_LOOP
                     InputData inputData = (InputData)0;
                     inputData.positionWS = input.positionWS;
                     inputData.normalizedScreenSpaceUV = GetNormalizedScreenSpaceUV(input.positionCS);
                     LIGHT_LOOP_BEGIN(lightCount)
                         Light light = GetAdditionalLight(lightIndex, input.positionWS);
-                        lit += light.color * light.distanceAttenuation * saturate(dot(normal, light.direction));
+                        float3 reach = light.color * light.distanceAttenuation;
+                        lit += reach * saturate(dot(normal, light.direction));
+                        shine += reach * Glint(normal, light.direction, view, 90.0);
                     LIGHT_LOOP_END
                 #else
                     for (uint lightIndex = 0u; lightIndex < lightCount; ++lightIndex)
                     {
                         Light light = GetAdditionalLight(lightIndex, input.positionWS);
-                        lit += light.color * light.distanceAttenuation * saturate(dot(normal, light.direction));
+                        float3 reach = light.color * light.distanceAttenuation;
+                        lit += reach * saturate(dot(normal, light.direction));
+                        shine += reach * Glint(normal, light.direction, view, 90.0);
                     }
                 #endif
-                color += _GlowColor.rgb * lit * 0.35;
+                color += _Tip.rgb * lit * 0.2 + shine * 0.5;
 
                 color = MixFog(color, input.fogFactor);
                 return half4(color, 1);
