@@ -92,10 +92,8 @@ namespace HollowGlow
                 float poured = inventory.UseWater(Time.deltaTime / PourSeconds) * PourSeconds;
                 CaveFlower flower = CaveFlower.Find(transform.position, transform.forward);
                 if (flower != null && poured > 0) flower.Water(poured);
-                // spawn cave floor: wherever you're pouring at gets wet, moss grows from there
-                if (MossGarden.Current != null && poured > 0 && Physics.Raycast(transform.position, transform.forward, out RaycastHit ground, 5f,
-                        Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
-                    MossGarden.Current.Water(ground.point, poured);
+                // spawn cave floor: where the water lands gets wet, moss grows from there
+                if (MossGarden.Current != null && poured > 0) WaterGround(poured);
             }
 
             ParticleSystem.EmissionModule emission = _stream.emission;
@@ -104,6 +102,26 @@ namespace HollowGlow
 
             _hint = atPool && inventory.Water < 0.99f ? "Click to fill the watering can"
                 : held && inventory.Water <= 0f ? "The can's empty, fill it at a pool" : null;
+        }
+
+        // finds where the stream is landing: along the stream first, then where you're looking,
+        // then just the floor in front of you, so pouring anywhere near the ground counts
+        private void WaterGround(float poured)
+        {
+            Transform spout = _stream.transform;
+            if (Hit(spout.position, spout.forward, 4f, out Vector3 point) && MossGarden.Current.Water(point, poured)) return;
+            if (Hit(transform.position, transform.forward, 5f, out point) && MossGarden.Current.Water(point, poured)) return;
+            Vector3 ahead = transform.forward;
+            ahead.y = 0;
+            ahead = ahead.sqrMagnitude > 0.001f ? ahead.normalized : Vector3.forward;
+            if (Hit(_player.position + ahead * 1.4f + Vector3.up * 1.5f, Vector3.down, 4f, out point)) MossGarden.Current.Water(point, poured);
+        }
+
+        private static bool Hit(Vector3 from, Vector3 direction, float reach, out Vector3 point)
+        {
+            bool hit = Physics.Raycast(from, direction, out RaycastHit info, reach, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+            point = info.point;
+            return hit;
         }
 
         // the stream of water: droplets stretched into streaks by their speed, shimmering pale cyan/white,

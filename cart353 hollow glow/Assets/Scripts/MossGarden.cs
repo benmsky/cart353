@@ -10,14 +10,14 @@ namespace HollowGlow
     //
     // every tick, each cell looks at itself + its 8 neighbours:
     //   water dries a bit and seeps a bit into wetter/drier neighbours
-    //   soaked cell (wet > 0.35) starts moss on its own
+    //   soaked cell (wet > 0.3) starts moss on its own
     //   damp cell next to grown moss can catch it (more mossy neighbours = better odds)
     //   moss keeps growing while its cell is damp, and grown moss stays
     public class MossGarden : MonoBehaviour
     {
         private const int Along = 64, Across = 22; // cells
-        private const float Tick = 0.12f;
-        private const float WaterRadius = 0.75f;
+        private const float Tick = 0.08f;
+        private const float WaterRadius = 1.3f; // how wide one pour spreads
 
         public static MossGarden Current { get; private set; }
 
@@ -40,6 +40,14 @@ namespace HollowGlow
         private readonly List<float> _wormGlow = new List<float>();
         private Light _light;
         private Color _glowColour;
+
+        // grass in this cave gets pushed flat where moss grows, or it hides the moss
+        private Mesh _grass;
+        private Vector3[] _grassOriginal, _grassNow;
+        private int[] _bladeCell;     // which cell each blade stands in (-1 = none)
+        private float[] _bladeFlat;   // how flat each blade currently is
+        private const int BladeVertices = 7; // Grass.cs: 3 pairs + the tip
+        private float _nextGrass;
         private System.Random _rng;
         private float _nextTick;
 
@@ -133,12 +141,87 @@ namespace HollowGlow
 
             _worms = new Mesh { name = "Moss Garden Worms", indexFormat = IndexFormat.UInt32 };
             _worms.MarkDynamic();
+            FindGrass();
+
             var worms = new GameObject("Worms");
             worms.transform.SetParent(transform, false);
             worms.AddComponent<MeshFilter>().sharedMesh = _worms;
             var wormRenderer = worms.AddComponent<MeshRenderer>();
             wormRenderer.sharedMaterial = wormMaterial;
             wormRenderer.shadowCastingMode = ShadowCastingMode.Off;
+        }
+
+        // works out which cell each grass blade stands in (cell centres bucketed by the metre so it's quick)
+        private void FindGrass()
+        {
+            Transform grass = transform.parent != null ? transform.parent.Find("Grass") : null;
+            MeshFilter filter = grass != null ? grass.GetComponent<MeshFilter>() : null;
+            if (filter == null || filter.sharedMesh == null) return;
+            _grass = filter.sharedMesh;
+            _grass.MarkDynamic();
+            _grassOriginal = _grass.vertices;
+            _grassNow = (Vector3[])_grassOriginal.Clone();
+            int blades = _grassOriginal.Length / BladeVertices;
+            _bladeCell = new int[blades];
+            _bladeFlat = new float[blades];
+
+            var buckets = new Dictionary<Vector2Int, List<int>>();
+            for (int i = 0; i < Along; i++)
+                for (int j = 0; j < Across; j++)
+                {
+                    if (!_cellOk[i * Across + j]) continue;
+                    Vector3 centre = CellCentre(i, j);
+                    var key = new Vector2Int(Mathf.FloorToInt(centre.x), Mathf.FloorToInt(centre.z));
+                    if (!buckets.TryGetValue(key, out List<int> list)) buckets[key] = list = new List<int>();
+                    list.Add(i * Across + j);
+                }
+            for (int b = 0; b < blades; b++)
+            {
+                Vector3 root = (_grassOriginal[b * BladeVertices] + _grassOriginal[b * BladeVertices + 1]) * 0.5f;
+                int best = -1;
+                float bestDistance = 0.9f * 0.9f;
+                int bx = Mathf.FloorToInt(root.x), bz = Mathf.FloorToInt(root.z);
+                for (int dx = -1; dx <= 1; dx++)
+                    for (int dz = -1; dz <= 1; dz++)
+                    {
+                        if (!buckets.TryGetValue(new Vector2Int(bx + dx, bz + dz), out List<int> list)) continue;
+                        foreach (int c in list)
+                        {
+                            float d = (CellCentre(c / Across, c % Across) - root).sqrMagnitude;
+                            if (d < bestDistance)
+                            {
+                                bestDistance = d;
+                                best = c;
+                            }
+                        }
+                    }
+                _bladeCell[b] = best;
+            }
+        }
+
+        // shrinks blades down into their root as the moss in their cell grows (a few times a second, not every frame)
+        private void FlattenGrass()
+        {
+            if (_grass == null || Time.time < _nextGrass) return;
+            _nextGrass = Time.time + 0.15f;
+            bool changed = false;
+            for (int b = 0; b < _bladeCell.Length; b++)
+            {
+                int c = _bladeCell[b];
+                if (c < 0) continue;
+                int i = c / Across, j = c % Across;
+                int a = i * _nodesAcross + j;
+                float moss = (_shownMoss[a] + _shownMoss[a + 1] + _shownMoss[a + _nodesAcross] + _shownMoss[a + _nodesAcross + 1]) * 0.25f;
+                float flat = Mathf.Clamp01(moss * 1.6f);
+                if (Mathf.Abs(flat - _bladeFlat[b]) < 0.02f) continue;
+                _bladeFlat[b] = flat;
+                changed = true;
+                int first = b * BladeVertices;
+                Vector3 root = (_grassOriginal[first] + _grassOriginal[first + 1]) * 0.5f;
+                for (int v = 0; v < BladeVertices; v++)
+                    _grassNow[first + v] = root + (_grassOriginal[first + v] - root) * (1f - flat);
+            }
+            if (changed) _grass.vertices = _grassNow;
         }
 
         // pouring: cells near where the water lands get wetter (more in the middle). false if it's not on the garden
@@ -167,6 +250,7 @@ namespace HollowGlow
                 Step();
             }
             Refresh(false);
+            FlattenGrass();
         }
 
         // one generation of the automaton
@@ -196,18 +280,18 @@ namespace HollowGlow
                         }
 
                     // dries a bit, seeps toward the neighbours' average
-                    float w = _wet[c] * 0.991f - 0.0009f; // ticks a lot, so tiny steps = dries at about the same speed
-                    if (neighbours > 0) w += (neighbourWet / neighbours - _wet[c]) * 0.08f;
+                    float w = _wet[c] * 0.995f - 0.0005f; // dries slowly so the water (and moss) gets further
+                    if (neighbours > 0) w += (neighbourWet / neighbours - _wet[c]) * 0.15f; // seeps further
                     float m = _moss[c];
                     if (m <= 0f)
                     {
                         // soaked = starts on its own, damp next to moss = can catch it
-                        if (w >= 0.35f || (w >= 0.1f && mossy > 0 && _rng.NextDouble() < 0.35f + 0.12f * mossy)) m = 0.15f;
+                        if (w >= 0.3f || (w >= 0.04f && mossy > 0 && _rng.NextDouble() < 0.55f + 0.15f * mossy)) m = 0.2f;
                     }
-                    else if (m < 1f && w > 0.08f)
+                    else if (m < 1f && w > 0.03f)
                     {
                         // grows while it's damp, drinks a little of the water
-                        m = Mathf.Min(1f, m + 0.25f);
+                        m = Mathf.Min(1f, m + 0.35f);
                         w -= 0.008f;
                     }
                     wet[c] = Mathf.Max(0f, w);
@@ -253,7 +337,7 @@ namespace HollowGlow
                         mossTarget /= count;
                         wetTarget /= count;
                     }
-                    float moss = Mathf.MoveTowards(_shownMoss[n], mossTarget, dt * 2.5f);
+                    float moss = Mathf.MoveTowards(_shownMoss[n], mossTarget, dt * 4f);
                     float wet = Mathf.MoveTowards(_shownWet[n], wetTarget, dt * 2f);
                     if (!force && Mathf.Abs(moss - _shownMoss[n]) < 0.0001f && Mathf.Abs(wet - _shownWet[n]) < 0.0001f) continue;
                     _shownMoss[n] = moss;
@@ -264,7 +348,7 @@ namespace HollowGlow
                     // moss = raised in little lumps, moss channel on, floor colouring fading out under it
                     Vector3 p = _points[n];
                     float lumps = Mathf.PerlinNoise(p.x * 4f, p.z * 4f);
-                    float lift = moss > 0.01f || wet > 0.03f ? 0.012f + moss * (0.015f + 0.03f * lumps) : -0.035f;
+                    float lift = moss > 0.01f || wet > 0.03f ? 0.015f + moss * (0.025f + 0.04f * lumps) : -0.035f;
                     _vertices[n] = p + Vector3.up * lift;
                     Color colour = _floor[n];
                     colour.r *= 1f - 0.4f * Mathf.Clamp01(wet); // damp = darker
