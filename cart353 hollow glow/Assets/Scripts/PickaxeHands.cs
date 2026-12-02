@@ -1,4 +1,3 @@
-using System;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
@@ -28,11 +27,10 @@ namespace HollowGlow
         };
         private const int StrikeStep = 2;
 
-        // fires the moment the pick lands, mining hooks into this next
-        public static event Action Struck;
-
         private Texture2D[] _litFrames;  // with the lantern lighting it
         private Texture2D[] _darkFrames; // no lantern
+        // drawn once and reused, drawing them is slow
+        private static Texture2D[] _litCache, _darkCache;
         private Transform _player;
         private Vector3 _lastPosition;
         private float _bobPhase;
@@ -45,13 +43,18 @@ namespace HollowGlow
         {
             _player = player;
             _lastPosition = player.position;
-            _litFrames = new Texture2D[Poses.Length];
-            _darkFrames = new Texture2D[Poses.Length];
-            for (int f = 0; f < Poses.Length; f++)
+            if (_litCache == null || _litCache[0] == null)
             {
-                _litFrames[f] = PickaxeArt.Draw(Poses[f].fist, Poses[f].angle, true);
-                _darkFrames[f] = PickaxeArt.Draw(Poses[f].fist, Poses[f].angle, false);
+                _litCache = new Texture2D[Poses.Length];
+                _darkCache = new Texture2D[Poses.Length];
+                for (int f = 0; f < Poses.Length; f++)
+                {
+                    _litCache[f] = PickaxeArt.Draw(Poses[f].fist, Poses[f].angle, true);
+                    _darkCache[f] = PickaxeArt.Draw(Poses[f].fist, Poses[f].angle, false);
+                }
             }
+            _litFrames = _litCache;
+            _darkFrames = _darkCache;
         }
 
         private void Update()
@@ -79,9 +82,18 @@ namespace HollowGlow
             {
                 _swingTime -= Swing[_swingStep].time;
                 _swingStep++;
-                if (_swingStep == StrikeStep) Struck?.Invoke();
+                if (_swingStep == StrikeStep) Strike();
                 if (_swingStep >= Swing.Length) _swingStep = -1;
             }
+        }
+
+        // what the pick lands on: crystals break, anything else just makes noise
+        private void Strike()
+        {
+            if (!Physics.Raycast(transform.position, transform.forward, out RaycastHit hit, 2.8f)) return;
+            var cluster = hit.collider.GetComponentInParent<CrystalCluster>();
+            if (cluster != null) cluster.Hit(hit.point, transform.forward);
+            else Noise.Make(hit.point, 0.45f);
         }
 
         private int Frame() => _swingStep < 0 ? 0 : Swing[_swingStep].frame;
@@ -98,19 +110,12 @@ namespace HollowGlow
             // fist sits about two thirds across, sprite bottom tucked under the screen edge
             float x = Mathf.Round((Screen.width * 0.66f - Poses[0].fist.x * pixel + bobX) / pixel) * pixel;
             float y = Mathf.Round((Screen.height - Height * pixel + 3f * pixel + bobY + raise * Height * pixel) / pixel) * pixel;
-            Texture2D[] frames = Lantern.Carried ? _litFrames : _darkFrames;
+            Texture2D[] frames = Inventory.LanternInLeftHand ? _litFrames : _darkFrames;
             GUI.DrawTexture(new Rect(x, y, Width * pixel, Height * pixel), frames[Frame()]);
         }
 
-        private void OnDestroy()
-        {
-            if (_litFrames == null) return;
-            foreach (Texture2D frame in _litFrames) Destroy(frame);
-            foreach (Texture2D frame in _darkFrames) Destroy(frame);
-        }
-
-        // draws one pose, x right y up
-        private static class PickaxeArt
+        // draws one pose, x right y up. the hand part is shared with the shard hand
+        internal static class PickaxeArt
         {
             private static readonly Color Skin = new Color(0.78f, 0.52f, 0.34f);
             private static readonly Color Cloth = new Color(0.3f, 0.26f, 0.32f);
@@ -122,7 +127,7 @@ namespace HollowGlow
             private static readonly Vector3 LampPosition = new Vector3(-80, 30, 40);
             private static readonly Vector3 CaveLight = new Vector3(-0.5f, 0.8f, 0.3f).normalized;
 
-            private enum Layer { None, Handle, Head, Arm, Sleeve, Fist, Finger4, Finger3, Finger2, Finger1, Thumb }
+            internal enum Layer { None, Handle, Head, Arm, Sleeve, Fist, Finger4, Finger3, Finger2, Finger1, Thumb }
 
             public static Texture2D Draw(Vector2 fist, float angle, bool lantern)
             {
@@ -192,6 +197,15 @@ namespace HollowGlow
                     part = (int)Layer.Head;
                 }
 
+                DrawHand(p, fist, dir, side, lantern, ref colour, ref part);
+                return colour;
+            }
+
+            // arm, sleeve, fist, fingers + thumb wrapped round something held along `dir`
+            internal static void DrawHand(Vector2 p, Vector2 fist, Vector2 dir, Vector2 side, bool lantern, ref Color colour, ref int part)
+            {
+                Vector3 n;
+                float edge;
                 // forearm from the bottom right corner to the wrist
                 Vector2 wrist = fist - dir * 6f - side * 4f;
                 var corner = new Vector2(250, -60);
@@ -233,12 +247,10 @@ namespace HollowGlow
                     colour = Lit(Skin * 0.98f, n, p, n.z * 6f, edge * 0.8f, 0.22f, lantern);
                     part = (int)Layer.Thumb;
                 }
-
-                return colour;
             }
 
             // lantern light from the left (if carrying it) + glint + teal cave rim + darker edges
-            private static Color Lit(Color baseColour, Vector3 normal, Vector2 p, float depth, float edge, float shine, bool lantern)
+            internal static Color Lit(Color baseColour, Vector3 normal, Vector2 p, float depth, float edge, float shine, bool lantern)
             {
                 Vector3 toLamp = LampPosition - new Vector3(p.x, p.y, depth);
                 float distance = toLamp.magnitude;

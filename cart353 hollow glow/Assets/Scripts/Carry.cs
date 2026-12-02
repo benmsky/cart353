@@ -8,14 +8,18 @@ namespace HollowGlow
         public const float PickupDistance = 2.2f;
 
         // floor spot just in front of the player, for dropping stuff
-        public static Vector3 DropSpot(Transform player)
+        // ground = the cave piece it landed on, so it goes away with that piece if the cave regenerates
+        public static Vector3 DropSpot(Transform player, out Transform ground)
         {
             Vector3 ahead = player.forward;
             ahead.y = 0;
             if (ahead.sqrMagnitude < 0.001f) ahead = Vector3.forward;
             Vector3 start = player.position + ahead.normalized * 0.9f + Vector3.up * 1.5f;
+            ground = null;
             // player is on ignore raycast so this won't hit them
-            return Physics.Raycast(start, Vector3.down, out RaycastHit hit, 5f) ? hit.point : player.position + ahead.normalized * 0.9f;
+            if (!Physics.Raycast(start, Vector3.down, out RaycastHit hit, 5f)) return player.position + ahead.normalized * 0.9f;
+            ground = hit.collider.transform;
+            return hit.point;
         }
 
         // facing the same way as the player, flat on the ground

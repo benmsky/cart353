@@ -2,9 +2,9 @@ using UnityEngine;
 
 namespace HollowGlow
 {
-    // doom/duke style left hand holding the lantern, drawn pixel by pixel in code
+    // doom/duke style hand holding the lantern, drawn pixel by pixel in code
     // flame flickers, raises up on pickup, bobs when walking
-    // drawn as a right hand then flipped so it sits on the left
+    // drawn as a right hand, flipped when it's in the left hand
     public class LanternHands : MonoBehaviour
     {
         // wide so the arm can go off the bottom right corner
@@ -15,6 +15,8 @@ namespace HollowGlow
         private const float RaiseTime = 0.4f;
 
         private Texture2D[] _frames;
+        // drawn once and reused, drawing them is slow
+        private static Texture2D[] _cache;
         private Light _light;
         private float _baseIntensity;
         private Transform _player;
@@ -22,15 +24,21 @@ namespace HollowGlow
         private float _bobPhase;
         private float _bobAmount;
         private float _raised;
+        private bool _left;
 
-        public void Setup(Light light, Transform player)
+        public void Setup(Light light, Transform player, bool leftHand)
         {
+            _left = leftHand;
             _light = light;
             _baseIntensity = light.intensity;
             _player = player;
             _lastPosition = player.position;
-            _frames = new Texture2D[Frames];
-            for (int f = 0; f < Frames; f++) _frames[f] = HandArt.Draw(f);
+            if (_cache == null || _cache[0] == null)
+            {
+                _cache = new Texture2D[Frames];
+                for (int f = 0; f < Frames; f++) _cache[f] = HandArt.Draw(f);
+            }
+            _frames = _cache;
         }
 
         private void Update()
@@ -54,7 +62,7 @@ namespace HollowGlow
         private void OnGUI()
         {
             if (_frames == null || Event.current.type != EventType.Repaint) return;
-            // a bit over half the screen tall, low and left of centre
+            // a bit over half the screen tall, low and off to its side
             float drawn = Screen.height * 0.62f;
             float pixel = drawn / Height;
             float swing = 0.55f + 0.45f * _bobAmount;
@@ -62,17 +70,14 @@ namespace HollowGlow
             float bobY = Mathf.Abs(Mathf.Cos(_bobPhase)) * 6f * pixel * swing;
             float raise = 1f - Mathf.SmoothStep(0, 1, _raised);
             // snap to whole pixels so it doesn't shimmer
-            // flipped, so the lantern (sprite x 60) lands at about a third of the way across
-            float x = Mathf.Round((Screen.width * 0.34f - (Width - 60f) * pixel + bobX) / pixel) * pixel;
+            // left hand is flipped, lantern (sprite x 60) lands about a third of the way across
+            // right hand: lantern a bit right of centre
+            float x = _left ? Screen.width * 0.34f - (Width - 60f) * pixel : Screen.width * 0.6f - 64f * pixel;
+            x = Mathf.Round((x + bobX) / pixel) * pixel;
             // tucked under the bottom edge so the arm never shows its end while bobbing
             float y = Mathf.Round((Screen.height - drawn + 3f * pixel + bobY + raise * drawn) / pixel) * pixel;
-            GUI.DrawTextureWithTexCoords(new Rect(x, y, Width * pixel, drawn), _frames[Frame()], new Rect(1, 0, -1, 1));
-        }
-
-        private void OnDestroy()
-        {
-            if (_frames == null) return;
-            foreach (Texture2D frame in _frames) Destroy(frame);
+            Rect flip = _left ? new Rect(1, 0, -1, 1) : new Rect(0, 0, 1, 1);
+            GUI.DrawTextureWithTexCoords(new Rect(x, y, Width * pixel, drawn), _frames[Frame()], flip);
         }
 
         // draws one frame, x right y up. helpers are shared with the pickaxe hand

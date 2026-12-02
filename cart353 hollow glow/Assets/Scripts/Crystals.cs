@@ -41,7 +41,10 @@ namespace HollowGlow
                 if (hit.normal.y > 0.3f)
                     footings.Rubble(hit.point, hit.normal, hero * 1f + 0.3f, Mathf.Clamp(hero * 0.08f, 0.05f, 0.22f), rng.Next(5, 13), rng);
 
-                built.Add(Grow(crystalsObject.transform, hit.point, hit.normal, hero, material, rng));
+                CrystalCluster cluster = Grow(crystalsObject.transform, hit.point, hit.normal, hero, material, rng);
+                cluster.Colour = colour;
+                cluster.DustMaterial = moteMaterial;
+                built.Add(cluster);
             }
 
             footings.Build(parent, "Crystal Footings");
@@ -131,15 +134,13 @@ namespace HollowGlow
             var descendants = new int[points.Count];
             for (int i = points.Count - 1; i > 0; i--) descendants[parents[i]] += descendants[i] + 1;
 
-            var vertices = new List<Vector3>();
-            var along = new List<Vector2>();
-            var phases = new List<Vector2>();
-            var triangles = new List<int>();
             Vector3 World(Vector3 local) => root + side * local.x + normal * local.y + other * local.z;
 
             // seed = the big one, mostly straight out
-            AddCrystal(vertices, along, phases, triangles, root - normal * 0.15f * hero, (normal + Random3(rng) * 0.2f).normalized,
-                hero, hero * Lerp(0.12f, 0.17f, rng.NextDouble()), (float)rng.NextDouble(), rng);
+            var pieces = new List<CrystalPiece>
+            {
+                Piece(root - normal * 0.15f * hero, (normal + Random3(rng) * 0.2f).normalized, hero, hero * Lerp(0.12f, 0.17f, rng.NextDouble()), rng),
+            };
             for (int i = 1; i < points.Count; i++)
             {
                 Vector3 from = World(points[parents[i]]);
@@ -147,17 +148,9 @@ namespace HollowGlow
                 Vector3 grow = ((to - from).normalized + normal * 0.7f).normalized;
                 float share = Mathf.Sqrt((descendants[i] + 1f) / points.Count);
                 float length = hero * Mathf.Lerp(0.25f, 0.8f, share) * Lerp(0.8f, 1.15f, rng.NextDouble());
-                AddCrystal(vertices, along, phases, triangles, from - normal * 0.12f * length, grow, length,
-                    length * Lerp(0.1f, 0.17f, rng.NextDouble()), (float)rng.NextDouble(), rng);
+                pieces.Add(Piece(from - normal * 0.12f * length, grow, length, length * Lerp(0.1f, 0.17f, rng.NextDouble()), rng));
             }
-
-            var mesh = new Mesh { name = "Crystal Cluster", indexFormat = IndexFormat.UInt32 };
-            mesh.SetVertices(vertices);
-            mesh.SetUVs(0, along);
-            mesh.SetUVs(1, phases);
-            mesh.SetTriangles(triangles, 0);
-            mesh.RecalculateNormals();
-            mesh.RecalculateBounds();
+            Mesh mesh = CrystalMesh(pieces);
 
             var clusterObject = new GameObject("Crystal Cluster");
             clusterObject.transform.SetParent(parent, false);
@@ -170,6 +163,7 @@ namespace HollowGlow
             cluster.Root = root;
             cluster.Normal = normal;
             cluster.Size = hero;
+            cluster.Pieces = pieces;
             return cluster;
         }
 
@@ -191,12 +185,96 @@ namespace HollowGlow
             return best;
         }
 
-        // six sided crystal with a point, own verts per face so it's flat shaded
-        private static void AddCrystal(List<Vector3> vertices, List<Vector2> along, List<Vector2> phases, List<int> triangles,
-            Vector3 root, Vector3 grow, float length, float radius, float phase, System.Random rng)
+        private static CrystalPiece Piece(Vector3 root, Vector3 grow, float length, float radius, System.Random rng) => new CrystalPiece
         {
-            Quaternion turn = Quaternion.FromToRotation(Vector3.up, grow) * Quaternion.Euler(0, Lerp(0f, 60f, rng.NextDouble()), 0);
-            float shoulder = Lerp(0.65f, 0.82f, rng.NextDouble());
+            Root = root, Grow = grow, Length = length, Radius = radius,
+            Phase = (float)rng.NextDouble(), Spin = Lerp(0f, 60f, rng.NextDouble()), Shoulder = Lerp(0.65f, 0.82f, rng.NextDouble()),
+        };
+
+        // whole crystals -> one mesh
+        internal static Mesh CrystalMesh(List<CrystalPiece> pieces)
+        {
+            var mesh = new MeshParts();
+            foreach (CrystalPiece piece in pieces) AddCrystal(mesh.Vertices, mesh.Along, mesh.Phases, mesh.Triangles, piece);
+            return mesh.Build("Crystal Cluster");
+        }
+
+        // what's left after mining: each crystal snapped off low with a jagged broken top
+        internal static Mesh StumpMesh(List<CrystalPiece> pieces, System.Random rng)
+        {
+            var mesh = new MeshParts();
+            foreach (CrystalPiece piece in pieces) AddStump(mesh, piece, rng);
+            return mesh.Build("Crystal Stumps");
+        }
+
+        // one small loose crystal centred on its own origin, for flying shards
+        internal static Mesh ShardMesh(float length, float radius, System.Random rng)
+        {
+            var mesh = new MeshParts();
+            AddCrystal(mesh.Vertices, mesh.Along, mesh.Phases, mesh.Triangles, Piece(Vector3.down * length * 0.5f, Vector3.up, length, radius, rng));
+            return mesh.Build("Crystal Shard");
+        }
+
+        private static void AddStump(MeshParts mesh, CrystalPiece piece, System.Random rng)
+        {
+            Quaternion turn = Quaternion.FromToRotation(Vector3.up, piece.Grow) * Quaternion.Euler(0, piece.Spin, 0);
+            float cut = piece.Length * Lerp(0.14f, 0.3f, rng.NextDouble());
+            var bottom = new Vector3[Sides];
+            var top = new Vector3[Sides];
+            for (int s = 0; s < Sides; s++)
+            {
+                float angle = (float)s / Sides * Mathf.PI * 2f;
+                Vector3 offset = turn * new Vector3(Mathf.Cos(angle), 0, Mathf.Sin(angle)) * piece.Radius;
+                bottom[s] = piece.Root + offset;
+                // jagged break, every corner snapped at a different height
+                top[s] = piece.Root + piece.Grow * cut * Lerp(0.65f, 1.35f, rng.NextDouble()) + offset * 0.97f;
+            }
+            Vector3 middle = piece.Root + piece.Grow * cut * Lerp(0.8f, 1.25f, rng.NextDouble());
+            for (int s = 0; s < Sides; s++)
+            {
+                int n = (s + 1) % Sides;
+                int first = mesh.Vertices.Count;
+                Add(mesh.Vertices, mesh.Along, mesh.Phases, bottom[s], 0, piece.Phase);
+                Add(mesh.Vertices, mesh.Along, mesh.Phases, bottom[n], 0, piece.Phase);
+                Add(mesh.Vertices, mesh.Along, mesh.Phases, top[s], 0.3f, piece.Phase);
+                Add(mesh.Vertices, mesh.Along, mesh.Phases, top[n], 0.3f, piece.Phase);
+                mesh.Triangles.AddRange(new[] { first, first + 2, first + 1, first + 1, first + 2, first + 3 });
+                // broken face, glows a bit brighter
+                first = mesh.Vertices.Count;
+                Add(mesh.Vertices, mesh.Along, mesh.Phases, top[s], 0.45f, piece.Phase);
+                Add(mesh.Vertices, mesh.Along, mesh.Phases, top[n], 0.45f, piece.Phase);
+                Add(mesh.Vertices, mesh.Along, mesh.Phases, middle, 0.55f, piece.Phase);
+                mesh.Triangles.AddRange(new[] { first, first + 2, first + 1 });
+            }
+        }
+
+        // lists for building a crystal mesh
+        private class MeshParts
+        {
+            public readonly List<Vector3> Vertices = new List<Vector3>();
+            public readonly List<Vector2> Along = new List<Vector2>();
+            public readonly List<Vector2> Phases = new List<Vector2>();
+            public readonly List<int> Triangles = new List<int>();
+
+            public Mesh Build(string name)
+            {
+                var mesh = new Mesh { name = name, indexFormat = IndexFormat.UInt32 };
+                mesh.SetVertices(Vertices);
+                mesh.SetUVs(0, Along);
+                mesh.SetUVs(1, Phases);
+                mesh.SetTriangles(Triangles, 0);
+                mesh.RecalculateNormals();
+                mesh.RecalculateBounds();
+                return mesh;
+            }
+        }
+
+        // six sided crystal with a point, own verts per face so it's flat shaded
+        private static void AddCrystal(List<Vector3> vertices, List<Vector2> along, List<Vector2> phases, List<int> triangles, CrystalPiece piece)
+        {
+            Vector3 root = piece.Root, grow = piece.Grow;
+            float length = piece.Length, radius = piece.Radius, phase = piece.Phase, shoulder = piece.Shoulder;
+            Quaternion turn = Quaternion.FromToRotation(Vector3.up, grow) * Quaternion.Euler(0, piece.Spin, 0);
             Vector3 tip = root + grow * length;
             var bottom = new Vector3[Sides];
             var top = new Vector3[Sides];

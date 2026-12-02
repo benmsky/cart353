@@ -202,6 +202,25 @@ namespace HollowGlow
             meshRenderer.shadowCastingMode = ShadowCastingMode.Off;
         }
 
+        private void OnEnable() => Noise.Made += Heard;
+        private void OnDisable() => Noise.Made -= Heard;
+
+        // something loud somewhere (pickaxe hits), same reaction as hearing the player
+        private void Heard(Vector3 position, float loudness)
+        {
+            float hearing = loudness * 8f;
+            float now = Time.time;
+            for (int i = 0; i < _worms.Count; i++)
+            {
+                Worm worm = _worms[i];
+                float distance = Vector3.Distance(worm.Position, position);
+                if (distance >= hearing) continue;
+                float strength = loudness * (1f - distance / hearing * 0.5f);
+                if (now < worm.DarkUntil) worm.DarkUntil = Mathf.Max(worm.DarkUntil, now + DarkTime(strength, i));
+                else Startle(i, strength, now);
+            }
+        }
+
         private void Start()
         {
             var player = FindAnyObjectByType<PlayerController>();

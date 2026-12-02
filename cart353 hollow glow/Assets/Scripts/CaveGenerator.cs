@@ -509,16 +509,23 @@ namespace HollowGlow
         }
 
         // lantern spot, near the end of the main cave, a bit to the side
-        // lantern + pickaxe side by side, unless you're already carrying them
+        // lantern + pickaxe side by side, unless they're already in your inventory
         private void PlaceGear(Transform parent, CaveSection main)
         {
+            ItemLook.Metal = _lanternMetal;
+            ItemLook.Flame = _lanternFlame;
+            ItemLook.Wood = _rootMaterial;
+            ItemLook.Crystal = _crystalMaterial;
+            if (_player.GetComponent<Inventory>() == null) _player.gameObject.AddComponent<Inventory>();
+
             Vector3 ahead = main.FloorAt(0.88f) - main.FloorAt(0.84f);
             Vector3 side = Vector3.Cross(Vector3.up, ahead).normalized;
             Physics.SyncTransforms();
-            if (!Lantern.Carried) Lantern.Create(parent, FloorNear(main.FloorAt(0.86f) + side * 1.2f), _lanternMetal, _lanternFlame, _player);
-            if (!Pickaxe.Carried)
-                Pickaxe.Create(parent, FloorNear(main.FloorAt(0.86f) + side * 1.9f), Quaternion.LookRotation(ahead.normalized) * Quaternion.Euler(0, 70f, 0),
-                    _lanternMetal, _rootMaterial, _player);
+            if (!Inventory.Owns(Item.Lantern))
+                Pickup.Spawn(Item.Lantern, 1, FloorNear(main.FloorAt(0.86f) + side * 1.2f), Quaternion.identity, parent);
+            if (!Inventory.Owns(Item.Pickaxe))
+                Pickup.Spawn(Item.Pickaxe, 1, FloorNear(main.FloorAt(0.86f) + side * 1.9f),
+                    Quaternion.LookRotation(ahead.normalized) * Quaternion.Euler(0, 70f, 0), parent);
         }
 
         // drops a point straight down onto whatever's below it
