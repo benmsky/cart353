@@ -6,3 +6,5 @@ BatSwarm.mp3 - "Bat Sound Effects 10 Minutes / Bats Swarm Sounds" (file Bat Soun
 Bats.cs plays it (streamed, random start) following the flock when the bats wake.
 SpecialMusic.mp3 - "music to make your brain shut up" (first 15 min of the 62 min file, cut at a frame boundary to keep the repo small)
 CaveMusic.cs plays it very faintly (streamed) in glow-worm halls + crystal grottos.
+SpawnMusic.mp3 - "e n c h a n t e d // 2000's Nostalgia Ambient Music" (first 15 min of the 60 min file, cut at a frame boundary)
+CaveMusic.cs plays it faintly + softened (low-passed) in the sunlit spawn cave.

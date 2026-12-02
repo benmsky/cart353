@@ -170,7 +170,7 @@ namespace HollowGlow
         private static readonly int SunDirection = Shader.PropertyToID("_SunDirection");
         private Material _skyAsset;
         private CaveAmbience _ambience;
-        private CaveMusic _music;
+        private CaveMusic _music, _spawnMusic;
 
         private void Awake()
         {
@@ -222,8 +222,11 @@ namespace HollowGlow
                 _ambience.Depth = 1f - daylight;
 
                 // faint music while you're in a glow-worm or crystal room
-                if (_music == null) _music = gameObject.AddComponent<CaveMusic>();
-                _music.InSpecialRoom = InSpecialRoom(_player.transform.position);
+                if (_music == null) _music = CaveMusic.Add(transform, "Audio/SpecialMusic", 0.12f);
+                _music.Level = InSpecialRoom(_player.transform.position) ? 1f : 0f;
+                // faint, softened music in the sunlit cave, fades out with the daylight
+                if (_spawnMusic == null) _spawnMusic = CaveMusic.Add(transform, "Audio/SpawnMusic", 0.14f, 5000f);
+                _spawnMusic.Level = daylight;
             }
         }
 
@@ -322,7 +325,10 @@ namespace HollowGlow
             _skyExit = main.FloorAt(0.5f) + Vector3.up * (main.CeilingAt(0.5f, _rock.FloorLevel) + 30f);
             if (_mainSkyOpening > 0) AddSunlight(mainPiece.transform, main);
             // keep the spawn clear
-            DressRoom(mainPiece.transform, main, main.FloorAt(0.5f), _mainCaveGrass);
+            // no water out here, you have to bring it from the caves
+            DressRoom(mainPiece.transform, main, main.FloorAt(0.5f), _mainCaveGrass, allowPools: false);
+            // the floor you can water to grow moss. rebuilt with the cave, so it starts fresh every time
+            MossGarden.Create(mainPiece.transform, main, _glowWormMaterial, _glowWormLight);
             // bats only need the back half, they leave out the sky hole in the middle
             _chain.Insert(0, new Link { Piece = mainPiece, Section = main, Flight = FlightLine(main, 0.5f, 1f) });
             return mainPiece;
@@ -526,10 +532,11 @@ namespace HollowGlow
         }
 
         // pools, then rocks, then grass
-        private List<PoolLife.Surface> DressRoom(Transform parent, CaveSection room, Vector3? keepClear = null, int grass = 0)
+        private List<PoolLife.Surface> DressRoom(Transform parent, CaveSection room, Vector3? keepClear = null, int grass = 0,
+            bool allowPools = true)
         {
             // pools first, they dig into the floor and would leave stuff floating
-            int pools = RockFormations.Roll(_formations.Pools, _rng);
+            int pools = allowPools ? RockFormations.Roll(_formations.Pools, _rng) : 0;
             Pools.Build(parent, room, pools, _rock.FloorLevel, _waterMaterial, _dropletMaterial, _rng,
                 out List<PoolLife.Surface> water, keepClear);
             RockFormations.Build(parent, room, _formations, _rockKit, _rock.FloorLevel, water, _rng, keepClear);

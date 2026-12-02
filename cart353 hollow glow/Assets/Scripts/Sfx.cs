@@ -233,6 +233,19 @@ namespace HollowGlow
                 float wobble = 0.75f + 0.15f * Mathf.Sin(t * Mathf.PI * 2f * 7f) + 0.1f * Mathf.Sin(t * Mathf.PI * 2f * 13f);
                 data[i] = high * wobble;
             }
+            // little glassy twinkles sprinkled through it, none in the crossfade bit so the loop stays clean
+            int blendLength = Rate / 5;
+            for (int k = 0; k < 14; k++)
+            {
+                int start = blendLength + rng.Next(data.Length - blendLength * 2 - Rate / 6);
+                float hz = 3200f + (float)rng.NextDouble() * 3000f;
+                float loud = 0.25f + (float)rng.NextDouble() * 0.2f;
+                for (int i = 0; i < Rate / 6; i++)
+                {
+                    float t = (float)i / Rate;
+                    data[start + i] += (Partial(t, hz, 0.04f) + 0.4f * Partial(t, hz * 2.32f, 0.025f)) * loud;
+                }
+            }
             // crossfade the last 0.2s into the start so the loop has no click
             int blend = Rate / 5;
             for (int i = 0; i < blend; i++)
@@ -400,7 +413,7 @@ namespace HollowGlow
         private static AudioClip MakeFill(int variant)
         {
             var rng = new System.Random(900 + variant);
-            float length = 0.7f;
+            float length = 0.95f;
             var data = new float[(int)(Rate * length)];
             for (int g = 0; g < 4; g++)
             {
@@ -415,6 +428,14 @@ namespace HollowGlow
                     phase += Mathf.Lerp(from, to, k * k) / Rate * Mathf.PI * 2f;
                     data[start + i] += Mathf.Sin(phase) * Mathf.Sin(k * Mathf.PI) * (1f - g * 0.15f);
                 }
+            }
+            // sparkly little chime once it's full
+            float[] notes = variant == 0 ? new[] { 1568f, 2093f, 2637f } : new[] { 1760f, 2349f, 2960f };
+            for (int n = 0; n < notes.Length; n++)
+            {
+                int start = (int)((0.5f + n * 0.05f) * Rate);
+                for (int i = start; i < data.Length; i++)
+                    data[i] += Partial((float)(i - start) / Rate, notes[n], 0.12f) * 0.35f;
             }
             return Clip("Fill", data);
         }

@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace HollowGlow
 {
-    // long recordings (bat swarm 10 min, special room music 15 min) are way too big to load all at once, so stream them
+    // long recordings (bat swarm 10 min, the two music tracks 15 min each) are way too big to load all at once, so stream them
     // (the other recordings stay fully loaded, the game reads their samples to cut/clean them)
     public class AudioImportSettings : AssetPostprocessor
     {
@@ -11,6 +11,7 @@ namespace HollowGlow
         {
             "Assets/Resources/Audio/BatSwarm.mp3",
             "Assets/Resources/Audio/SpecialMusic.mp3",
+            "Assets/Resources/Audio/SpawnMusic.mp3",
         };
 
         private void OnPreprocessAudio()

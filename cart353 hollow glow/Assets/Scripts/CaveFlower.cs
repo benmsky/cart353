@@ -10,7 +10,7 @@ namespace HollowGlow
     public class CaveFlower : MonoBehaviour
     {
         public const int MaxLevel = 4;
-        private const float WaterPerStep = 1.2f; // seconds of pouring per growth step
+        private const float WaterPerStep = 0.5f; // seconds of pouring per growth step
         private const float GrowTime = 1.2f;
 
         // size of the biggest crystal + how many crystals, per growth step

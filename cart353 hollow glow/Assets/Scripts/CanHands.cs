@@ -92,6 +92,10 @@ namespace HollowGlow
                 float poured = inventory.UseWater(Time.deltaTime / PourSeconds) * PourSeconds;
                 CaveFlower flower = CaveFlower.Find(transform.position, transform.forward);
                 if (flower != null && poured > 0) flower.Water(poured);
+                // spawn cave floor: wherever you're pouring at gets wet, moss grows from there
+                if (MossGarden.Current != null && poured > 0 && Physics.Raycast(transform.position, transform.forward, out RaycastHit ground, 5f,
+                        Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
+                    MossGarden.Current.Water(ground.point, poured);
             }
 
             ParticleSystem.EmissionModule emission = _stream.emission;

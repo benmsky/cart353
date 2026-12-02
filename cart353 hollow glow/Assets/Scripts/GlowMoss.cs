@@ -275,7 +275,7 @@ namespace HollowGlow
                 float rate = dark ? 9f : 0.7f;
                 worm.Glow = Mathf.MoveTowards(worm.Glow, target, rate * Time.deltaTime);
                 total += worm.Glow;
-                for (int v = 0; v < Beads * 6; v++)
+                for (int v = 0; v < Beads * BeadVertices; v++)
                 {
                     int index = worm.FirstVertex + v;
                     _glowUVs[index].x = _beadGlow[index] * worm.Glow;
@@ -327,23 +327,57 @@ namespace HollowGlow
             return false;
         }
 
-        // tiny diamond bead, 6 points 8 faces
-        private static void AddBead(List<Vector3> vertices, List<Vector2> phases, List<int> triangles, List<float> glow,
+        // round bead: small squashed ball (pole, 3 rings of 8, pole), faces wound outward
+        internal const int BeadVertices = 26;
+
+        internal static void AddBead(List<Vector3> vertices, List<Vector2> phases, List<int> triangles, List<float> glow,
             Vector3 centre, float size, float phase, float brightness)
         {
+            const int rings = 3, segments = 8;
             int first = vertices.Count;
-            Vector3[] points =
+            var squash = new Vector3(1f, 0.7f, 1f);
+            void Point(Vector3 p)
             {
-                Vector3.up, Vector3.down, Vector3.right, Vector3.left, Vector3.forward, Vector3.back,
-            };
-            foreach (Vector3 p in points)
-            {
-                vertices.Add(centre + Vector3.Scale(p, new Vector3(1f, 0.7f, 1f)) * size);
+                vertices.Add(centre + Vector3.Scale(p, squash) * size);
                 phases.Add(new Vector2(phase, 0)); // y = 0 so the worm shader doesn't sway them
                 glow.Add(brightness);
             }
-            int[] faces = { 0, 2, 4, 0, 4, 3, 0, 3, 5, 0, 5, 2, 1, 4, 2, 1, 3, 4, 1, 5, 3, 1, 2, 5 };
-            foreach (int f in faces) triangles.Add(first + f);
+            Point(Vector3.up);
+            for (int r = 1; r <= rings; r++)
+            {
+                float down = Mathf.PI * r / (rings + 1);
+                for (int s = 0; s < segments; s++)
+                {
+                    float around = s * Mathf.PI * 2f / segments;
+                    Point(new Vector3(Mathf.Sin(down) * Mathf.Cos(around), Mathf.Cos(down), Mathf.Sin(down) * Mathf.Sin(around)));
+                }
+            }
+            Point(Vector3.down);
+            int bottom = first + 1 + rings * segments;
+
+            void Face(int a, int b, int c)
+            {
+                // flip if it'd face inward
+                Vector3 normal = Vector3.Cross(vertices[b] - vertices[a], vertices[c] - vertices[a]);
+                if (Vector3.Dot(normal, (vertices[a] + vertices[b] + vertices[c]) / 3f - centre) < 0) (b, c) = (c, b);
+                triangles.Add(a);
+                triangles.Add(b);
+                triangles.Add(c);
+            }
+            for (int s = 0; s < segments; s++)
+            {
+                int n = (s + 1) % segments;
+                Face(first, first + 1 + s, first + 1 + n);
+                for (int r = 0; r < rings - 1; r++)
+                {
+                    int a = first + 1 + r * segments;
+                    int b = a + segments;
+                    Face(a + s, b + s, b + n);
+                    Face(a + s, b + n, a + n);
+                }
+                int last = first + 1 + (rings - 1) * segments;
+                Face(last + s, bottom, last + n);
+            }
         }
 
         // triangle facing up
